@@ -195,7 +195,7 @@ Resources:
       PathPart: report
 
   # One resource per route rather than a {proxy+}: the signer only signs the
-  # five paths it knows, so a proxy would accept nothing extra, and naming them
+  # six paths it knows, so a proxy would accept nothing extra, and naming them
   # here keeps the deployable surface identical to the signed surface.
   ReportRouteResources:
     Type: AWS::ApiGateway::Resource

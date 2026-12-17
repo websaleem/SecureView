@@ -172,6 +172,7 @@ for uri, method, want in [
     ("/report/subscribe", "POST", "report_post"),
     ("/report/status", "POST", "report_post"),
     ("/report/send", "POST", "report_post"),
+    ("/report/forget", "POST", "report_post"),
     ("/report/confirm", "GET", "report_get"),
     ("/report/unsubscribe", "GET", "report_get"),
     ("/report/confirm", "POST", None),

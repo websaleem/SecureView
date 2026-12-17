@@ -219,6 +219,7 @@ Resources:
                   - !Sub "arn:aws:execute-api:*:${AWS::AccountId}:*/${ApiStageName}/POST/report/subscribe"
                   - !Sub "arn:aws:execute-api:*:${AWS::AccountId}:*/${ApiStageName}/POST/report/status"
                   - !Sub "arn:aws:execute-api:*:${AWS::AccountId}:*/${ApiStageName}/POST/report/send"
+                  - !Sub "arn:aws:execute-api:*:${AWS::AccountId}:*/${ApiStageName}/POST/report/forget"
                   - !Sub "arn:aws:execute-api:*:${AWS::AccountId}:*/${ApiStageName}/GET/report/confirm"
                   - !Sub "arn:aws:execute-api:*:${AWS::AccountId}:*/${ApiStageName}/GET/report/unsubscribe"
 

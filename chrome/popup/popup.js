@@ -863,6 +863,16 @@ async function init() {
     }
     try {
       await persistReportPrefs(email, currentFreq());
+      // A deliberate change away from a subscribed address (Enter or leaving
+      // the field — never the debounced mid-typing save) deletes the old
+      // subscription on the backend, instead of leaving it stored there.
+      if (subscribe) {
+        const prior = await new Promise((resolve) =>
+          chrome.storage.local.get(["report_state"], (r) => resolve(r.report_state || {})));
+        if (prior.subscribedEmail && prior.subscribedEmail !== email) {
+          await chrome.runtime.sendMessage({ type: "FORGET_REPORT_EMAIL" }).catch(() => null);
+        }
+      }
       if (!email) {
         setReportMsg("Saved — reports off.", "ok");
         await paintReportStatus();

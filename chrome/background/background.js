@@ -842,6 +842,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  // The user cleared or replaced the report address: delete the old
+  // subscription on the backend. Gated like the other privileged handlers.
+  if (message.type === "FORGET_REPORT_EMAIL") {
+    if (!isFromExtensionPage(sender)) {
+      Logger.warn(LOG, "Rejected FORGET_REPORT_EMAIL from a non-extension sender");
+      sendResponse({ status: "forbidden" });
+      return true;
+    }
+    (async () => {
+      try {
+        sendResponse({ status: await forgetReportEmail() });
+      } catch (e) {
+        Logger.warn(LOG, `Forget failed: ${e?.message}`);
+        sendResponse({ status: "error" });
+      }
+    })();
+    return true;
+  }
+
   // Dev-only: send a report now rather than waiting for the morning window.
   //
   // Gated twice. isFromExtensionPage keeps it off the content script, like the
