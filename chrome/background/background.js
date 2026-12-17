@@ -346,7 +346,7 @@ async function flushTime(url, until = Date.now()) {
 
       if (!data.domains[hostname]) {
         const initialTitle = title;
-        Logger.debug(LOG, `New domain entry: ${hostname}, title: "${initialTitle}"`);
+        Logger.debug(LOG, `New domain entry: ${hostname}`);
         data.domains[hostname] = {
           url: originOf(url), hostname, title: initialTitle, seconds: 0, ms: 0,
           category: category.name, categoryIcon: category.icon,
@@ -492,7 +492,7 @@ async function syncTabTitle(url, title) {
     const data = await getStorageData();
     if (!data.domains[hostname]) return; // No entry yet — title is preserved in currentTabTitle until first flush
     if (data.domains[hostname].title === title) return; // No change
-    Logger.debug(LOG, `Title synced: ${hostname} → "${title}"`);
+    Logger.debug(LOG, `Title synced: ${hostname}`);
     data.domains[hostname].title = title;
     await saveStorageData(data);
   });
@@ -594,7 +594,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     if (tab?.url && hostOf(tab.url) !== hostOf(currentUrl)) return;
     // Title arrived (often after status=complete) — update state and re-trigger
     // categorization with the real title so CloudFront gets accurate context.
-    Logger.debug(LOG, `Title update for active tab: "${changeInfo.title}"`);
+    Logger.debug(LOG, "Title update for active tab");
     currentTabTitle = changeInfo.title;
     persistState();
     await syncTabTitle(currentUrl, changeInfo.title);
@@ -969,7 +969,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       // The tab id alone is not enough: during a navigation the tracked tab is
       // already showing the next site while currentUrl is still the last one.
       if (isExcluded(senderUrl) || hostOf(senderUrl) !== hostOf(currentUrl)) return;
-      Logger.info(LOG, `PAGE_READY: "${title}" (${new URL(senderUrl).hostname})`);
+      // Hostname only: page titles are not logged (see categorizer.js).
+      Logger.info(LOG, `PAGE_READY: ${new URL(senderUrl).hostname}`);
       if (title !== currentTabTitle) {
         currentTabTitle = title;
         persistState();
