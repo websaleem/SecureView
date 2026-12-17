@@ -92,8 +92,9 @@ Resources:
       KeySchema:
         - AttributeName: email
           KeyType: HASH
-      # Unconfirmed rows carry a ttl and expire; confirming removes it, so a
-      # confirmed subscription never disappears on its own.
+      # Unconfirmed rows expire 7 days after the link was sent. Confirmed rows
+      # carry a 90-day idle ttl, renewed on confirmation and on every report
+      # sent, so an abandoned install's subscription ages out.
       TimeToLiveSpecification:
         AttributeName: ttl
         Enabled: true
