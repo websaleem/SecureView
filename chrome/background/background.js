@@ -308,10 +308,16 @@ async function flushTime(url, until = Date.now()) {
   // the machine slept — the user was not browsing for most of it. Credit at
   // most MAX_FLUSH_MS and drop the rest, so a closed laptop lid can no longer
   // dump hours onto whatever page happened to be open.
-  let from = sessionStart;
+  //
+  // The credited stretch is the one at the START of the span. The user was
+  // demonstrably present at sessionStart; at `now` the machine may only just
+  // have woken. Crediting the last MAX_FLUSH_MS instead credited minutes the
+  // machine spent asleep, and dated them to the wrong day across midnight.
+  const from = sessionStart;
+  let to = now;
   if (spanMs > MAX_FLUSH_MS) {
     Logger.info(LOG, `Gap of ${Math.round(spanMs / 1000)}s exceeds cap — crediting ${MAX_FLUSH_MS / 1000}s`);
-    from = now - MAX_FLUSH_MS;
+    to = sessionStart + MAX_FLUSH_MS;
   }
 
   // Advance the session start so the next flush doesn't double-count. Every
@@ -330,7 +336,7 @@ async function flushTime(url, until = Date.now()) {
   // Categorize outside the lock — slow, network-bound, internally cached.
   const category = await categorizeUrlEnhanced(url, title);
 
-  for (const segment of splitByDay(from, now)) {
+  for (const segment of splitByDay(from, to)) {
     await withStorageLock(async () => {
       if (_dataGeneration !== generation) {
         Logger.info(LOG, `Discarding ${Math.round(segment.ms / 1000)}s for ${hostname} — today's data was cleared mid-flush`);
