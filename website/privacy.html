@@ -181,12 +181,12 @@
 
   <h2>5. Your Controls</h2>
   <ul>
-    <li><strong>Clear today's data</strong> — the 🗑 button in the popup permanently removes all browsing data for the current day.</li>
+    <li><strong>Clear today's data</strong> — the 🗑 button in the popup permanently removes all browsing data for the current day, and today's sites from the classification cache.</li>
     <li><strong>Exclude domains</strong> — add any domain to the Excluded Domains list in Settings. Excluded domains, and every subdomain of them (excluding <code>example.com</code> also excludes <code>mail.example.com</code>), are never tracked or sent for classification. You can also exclude the currently active site instantly using the 🚫 button in the current-page bar; this simultaneously removes the tracking data recorded for that domain on every stored day, and its entry in the classification cache. A domain on the list is also left out of email reports, including for days before you excluded it. Tap 🔓 on an excluded site to restore tracking.</li>
     <li><strong>Toggle AI categorization</strong> — disable the "Force AI Classification" setting to prevent any network requests for sites already matched by built-in rules.</li>
     <li><strong>Debug logging</strong> — logging is enabled by default in beta builds and disabled in production. It can be toggled in Settings and writes only to the local browser console.</li>
     <li><strong>Email reports</strong> — off by default. They require both an address and a confirmation click, and stop the moment you clear the address or use the unsubscribe link in a report.</li>
-    <li><strong>Uninstall</strong> — removing the extension deletes all locally stored data. If you had confirmed an email address, unsubscribe first: uninstalling removes local data but does not delete the subscription record.</li>
+    <li><strong>Uninstall</strong> — removing the extension deletes all locally stored data. If you had confirmed an email address, clear it in Settings first; otherwise the subscription record is deleted automatically after 90 days without a report.</li>
   </ul>
 
   <h2>6. Data Retention</h2>
@@ -197,6 +197,14 @@
     the whole of the previous Monday to report on — at seven days, the first day of that week
     would already have been deleted. You can also clear today's data at any time via the popup.
     Uninstalling the extension removes all locally stored data.
+  </p>
+  <p>
+    The classification cache (<code>br_cat_cache</code>, section 3) is kept separately and
+    for longer: it holds the hostname, category and lookup time of each site sent for
+    classification, for up to <strong>30 days</strong> (one day for a site the service could
+    not place), so the same site is not sent again on every visit. It holds no times spent,
+    titles or URLs. Clearing today's data also removes today's sites from this cache, and
+    excluding a site removes it immediately.
   </p>
   <p>
     That covers the data held on your device, which is all of your browsing history.
