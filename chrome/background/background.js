@@ -23,6 +23,9 @@ let isUserIdle = false;
 // When the system went idle while the window still had focus — the "probably
 // reading" window. null whenever input is recent or the user is known away.
 let unattendedSince = null;
+// The browser window the user is in, as last reported by onFocusChanged. null
+// until known; while null, tab events are not filtered by window.
+let focusedWindowId = null;
 let stateLoaded = false;
 
 const SESSION_KEY = "sv_session";
@@ -169,6 +172,7 @@ async function loadState() {
         isWindowFocused = s.isWindowFocused ?? true;
         isUserIdle = s.isUserIdle ?? false;
         unattendedSince = s.unattendedSince ?? null;
+        focusedWindowId = s.focusedWindowId ?? null;
       }
       stateLoaded = true;
       Logger.debug(LOG, "State loaded", { currentUrl, isWindowFocused, isUserIdle });
@@ -179,7 +183,7 @@ async function loadState() {
 
 function persistState() {
   chrome.storage.session.set({
-    [SESSION_KEY]: { currentUrl, activeTabId, currentTabTitle, sessionStart, isWindowFocused, isUserIdle, unattendedSince }
+    [SESSION_KEY]: { currentUrl, activeTabId, currentTabTitle, sessionStart, isWindowFocused, isUserIdle, unattendedSince, focusedWindowId }
   });
 }
 
@@ -319,9 +323,13 @@ async function flushTime(url, until = Date.now()) {
 
   // Snapshot the generation before the slow call below; see _dataGeneration.
   const generation = _dataGeneration;
+  // And the title. Everything above this line runs synchronously, so callers
+  // may switch to the next page without awaiting the flush; after the await
+  // below, currentTabTitle may already belong to that next page.
+  const title = currentTabTitle || "";
 
   // Categorize outside the lock — slow, network-bound, internally cached.
-  const category = await categorizeUrlEnhanced(url, currentTabTitle || "");
+  const category = await categorizeUrlEnhanced(url, title);
 
   for (const segment of splitByDay(from, now)) {
     await withStorageLock(async () => {
@@ -332,7 +340,7 @@ async function flushTime(url, until = Date.now()) {
       const data = await getStorageData(segment.key);
 
       if (!data.domains[hostname]) {
-        const initialTitle = currentTabTitle || "";
+        const initialTitle = title;
         Logger.debug(LOG, `New domain entry: ${hostname}, title: "${initialTitle}"`);
         data.domains[hostname] = {
           url: originOf(url), hostname, title: initialTitle, seconds: 0, ms: 0,
@@ -373,16 +381,18 @@ async function flushTime(url, until = Date.now()) {
 // ─── Session management ───────────────────────────────────────────────────────
 
 async function endSession() {
-  if (currentUrl && sessionStart) {
-    Logger.info(LOG, `Session ended: ${currentUrl}`);
-    await flushTime(currentUrl);
-  }
+  // flushTime closes the span synchronously and only then awaits the network,
+  // so state is reset BEFORE that wait: events arriving meanwhile must see the
+  // session as ended, not as still running on the closed tab.
+  const flushed = currentUrl && sessionStart ? flushTime(currentUrl) : null;
+  if (flushed) Logger.info(LOG, `Session ended: ${currentUrl}`);
   currentUrl = null;
   activeTabId = null;
   currentTabTitle = null;
   sessionStart = null;
   unattendedSince = null;
   persistState();
+  await flushed;
 }
 
 // Categorize url+title immediately and persist the result to the domain entry.
@@ -422,10 +432,16 @@ function triggerEagerCategorization(url, title) {
 }
 
 async function switchTo(url, tabId, title, { categorize = true } = {}) {
-  // Flush time on the previous URL before switching
-  if (currentUrl && sessionStart) {
-    await flushTime(currentUrl);
-  }
+  // Close the previous page's span, but do NOT wait for it before switching.
+  //
+  // flushTime advances sessionStart synchronously and then awaits
+  // classification, which on a cache miss against a slow or blocked endpoint
+  // takes up to ~30s (three 10s timeouts). Awaiting it here held the switch for
+  // that long: the new page's clock had not started, its title and PAGE_READY
+  // were dropped because activeTabId still named the old tab, and two switches
+  // in flight could finish out of order and leave the wrong tab tracked. The
+  // new state is now set in event order, and the old span persists behind it.
+  const flushed = currentUrl && sessionStart ? flushTime(currentUrl) : null;
 
   if (!shouldTrack(url) || isExcluded(url)) {
     currentUrl = null;
@@ -434,6 +450,7 @@ async function switchTo(url, tabId, title, { categorize = true } = {}) {
     sessionStart = null;
     unattendedSince = null;
     persistState();
+    await flushed;
     return;
   }
 
@@ -447,6 +464,7 @@ async function switchTo(url, tabId, title, { categorize = true } = {}) {
   unattendedSince = null;
   persistState();
 
+  await flushed;
   if (title) await syncTabTitle(url, title);
 
   // Eagerly categorize and persist so the popup shows the correct category immediately,
@@ -483,6 +501,10 @@ async function ensureTracking() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     if (!tab || !tab.url) return;
+    if (focusedWindowId === null && tab.windowId != null) {
+      focusedWindowId = tab.windowId;
+      persistState();
+    }
 
     const url = tab.url;
     if (!shouldTrack(url)) return;
@@ -508,8 +530,24 @@ async function ready() {
   await Promise.all([loadState(), _exclusionsReady]);
 }
 
+// True when a tab event comes from the window the user is actually in.
+//
+// onActivated fires for EVERY window, and `tab.active` is true for the active
+// tab of every window, so without this a tab changing in a background window
+// (a tab there closing, a script opening one) moved tracking to it and credited
+// it with time the user spent elsewhere. Unknown on either side means "don't
+// filter", so a worker that has not yet seen a focus event still tracks.
+function isInFocusedWindow(windowId) {
+  if (focusedWindowId === null || windowId == null) return true;
+  return windowId === focusedWindowId;
+}
+
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
   await ready();
+  if (!isInFocusedWindow(activeInfo.windowId)) {
+    Logger.debug(LOG, `Tab ${activeInfo.tabId} activated in a background window — ignored`);
+    return;
+  }
   Logger.debug(LOG, `Tab activated: ${activeInfo.tabId}`);
   try {
     const tab = await chrome.tabs.get(activeInfo.tabId);
@@ -526,7 +564,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   // never spent looking at it.
   if (tabId !== activeTabId) {
     if (activeTabId !== null) return;
-    if (!tab?.active) return;
+    if (!tab?.active || !isInFocusedWindow(tab.windowId)) return;
   }
   if (changeInfo.url && tabId === activeTabId && hostOf(changeInfo.url) !== hostOf(currentUrl)) {
     // The tab has COMMITTED a navigation to a different site. Chrome reports
@@ -563,14 +601,16 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
   await ready();
   if (windowId === chrome.windows.WINDOW_ID_NONE) {
     Logger.info(LOG, "Window lost focus — flushing and pausing");
-    await flushTime(currentUrl);
+    const flushed = flushTime(currentUrl);
     isWindowFocused = false;
     sessionStart = null;
     unattendedSince = null;
     persistState();
+    await flushed;
   } else {
     Logger.info(LOG, "Window gained focus — resuming");
     isWindowFocused = true;
+    focusedWindowId = windowId;
     try {
       const [tab] = await chrome.tabs.query({ active: true, windowId });
       if (tab?.url) await switchTo(tab.url, tab.id, tab.title);
@@ -593,11 +633,12 @@ chrome.idle.onStateChanged.addListener(async (state) => {
 
   // A locked screen is unambiguous: nobody is reading it. Stop at once.
   if (state === "locked") {
-    await flushTime(currentUrl);
+    const flushed = flushTime(currentUrl);
     isUserIdle = true;
     sessionStart = null;
     unattendedSince = null;
     persistState();
+    await flushed;
     return;
   }
 
@@ -610,19 +651,21 @@ chrome.idle.onStateChanged.addListener(async (state) => {
     //
     // Flush first either way, so the time up to this point is banked even if
     // the worker is torn down before the next tick.
-    await flushTime(currentUrl);
+    const flushed = flushTime(currentUrl);
     if (isWindowFocused && currentUrl) {
       if (unattendedSince === null) {
         unattendedSince = Date.now();
         Logger.info(LOG, "System idle but window focused — still counting, unattended clock started");
         persistState();
       }
+      await flushed;
       return;
     }
     isUserIdle = true;
     sessionStart = null;
     unattendedSince = null;
     persistState();
+    await flushed;
     return;
   }
 
@@ -673,11 +716,12 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   const deadline = unattendedSince === null ? null : unattendedSince + MAX_UNATTENDED_MS;
   if (deadline !== null && Date.now() >= deadline) {
     Logger.info(LOG, `Unattended for ${MAX_UNATTENDED_MS / 60000} min — closing session`);
-    await flushTime(currentUrl, deadline);
+    const flushed = flushTime(currentUrl, deadline);
     isUserIdle = true;
     sessionStart = null;
     unattendedSince = null;
     persistState();
+    await flushed;
   } else {
     await flushTime(currentUrl); // Flush accumulated time to storage
   }
