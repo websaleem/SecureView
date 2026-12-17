@@ -136,8 +136,17 @@ const MAX_REPORT_DOMAIN_BYTES = 5000;
  *
  * Totals and the site count cover EVERY site; `domains` is only the top few.
  */
+// An exclusion entry covers its host and every subdomain. Kept local rather
+// than shared because this file is pure and loaded on its own by the tests;
+// it must agree with excludedBy() in categories.js.
+function _excludedBy(hostname, excluded) {
+  for (const d of excluded || []) {
+    if (typeof d === "string" && d && (hostname === d || hostname.endsWith("." + d))) return d;
+  }
+  return null;
+}
+
 function summariseDays(dayKeys, byKey, excluded = []) {
-  const skip = new Set(excluded || []);
   const domains = {};
   let daysPresent = 0;
 
@@ -146,7 +155,7 @@ function summariseDays(dayKeys, byKey, excluded = []) {
     if (!day) continue;
     daysPresent++;
     for (const d of Object.values(day.domains || {})) {
-      if (!d || !d.hostname || skip.has(d.hostname)) continue;
+      if (!d || !d.hostname || _excludedBy(d.hostname, excluded)) continue;
       const acc = domains[d.hostname] || {
         hostname: d.hostname,
         seconds: 0,

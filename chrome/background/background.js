@@ -106,8 +106,7 @@ function withStorageLock(fn) {
 
 function isExcluded(url) {
   try {
-    const hostname = new URL(url).hostname.replace(/^www\./, "");
-    return _excludedDomains.has(hostname);
+    return excludedBy(new URL(url).hostname, [..._excludedDomains]) !== null;
   } catch { return false; }
 }
 
@@ -786,17 +785,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           for (const key of Object.keys(all)) {
             if (!/^data_\d{4}_\d{2}_\d{2}$/.test(key)) continue;
             const data = all[key];
-            if (data?.domains?.[hostname]) {
-              delete data.domains[hostname];
+            // The entry and every subdomain of it — the exclusion covers both.
+            const hit = Object.keys(data?.domains || {}).filter((h) => excludedBy(h, [hostname]));
+            if (hit.length) {
+              hit.forEach((h) => delete data.domains[h]);
               recomputeTotals(data);
               await saveStorageData(data, key);
             }
           }
           // And the classification cache, which is itself a list of sites.
           const cache = all.br_cat_cache;
-          if (cache && typeof cache === "object" && hostname in cache) {
-            delete cache[hostname];
-            await storageSet({ br_cat_cache: cache });
+          if (cache && typeof cache === "object") {
+            const hit = Object.keys(cache).filter((h) => excludedBy(h, [hostname]));
+            if (hit.length) {
+              hit.forEach((h) => delete cache[h]);
+              await storageSet({ br_cat_cache: cache });
+            }
           }
         });
         Logger.info(LOG, `Excluded and cleared: ${hostname}`);

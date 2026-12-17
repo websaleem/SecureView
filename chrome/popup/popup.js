@@ -374,7 +374,10 @@ async function renderCurrentPage(data, refresh) {
 
     const hostname   = new URL(tab.url).hostname.replace(/^www\./, "");
     const settings   = await loadSettings();
-    const isExcluded = settings.excludedDomains.includes(hostname);
+    // The entry that covers this site — itself or a parent domain — so the
+    // unlock button removes the entry that is actually doing the excluding.
+    const excludedEntry = excludedBy(hostname, settings.excludedDomains);
+    const isExcluded = excludedEntry !== null;
 
     const stored   = data.domains[hostname];
     const category = stored
@@ -392,14 +395,15 @@ async function renderCurrentPage(data, refresh) {
       el.classList.add("is-excluded");
       document.querySelector(".current-label").textContent = "Excluded:";
       btn.textContent = "🔓";
-      btn.title       = "Remove from exclusion list";
+      btn.title       = `Remove ${excludedBy(hostname, settings.excludedDomains) || hostname} from exclusion list`;
       btn.onclick     = async () => {
         const s       = await loadSettings();
-        const updated = s.excludedDomains.filter((d) => d !== hostname);
+        const entry   = excludedBy(hostname, s.excludedDomains) || hostname;
+        const updated = s.excludedDomains.filter((d) => d !== entry);
         await saveExcludedDomains(updated);
         renderExclusionList(updated, data);
         applyActiveState();
-        Logger.info(LOG, `Removed ${hostname} from exclusion list`);
+        Logger.info(LOG, `Removed ${entry} from exclusion list`);
       };
     }
 
