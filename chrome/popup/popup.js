@@ -465,22 +465,25 @@ function renderExclusionList(domains, data) {
     container.innerHTML = `<div class="exclusion-empty">No domains excluded yet</div>`;
     return;
   }
-  container.innerHTML = domains.map((domain, i) => `
-    <div class="exclusion-item" data-index="${i}">
+  container.innerHTML = domains.map((domain) => `
+    <div class="exclusion-item">
       <span class="exclusion-item-domain">${escapeHtml(domain)}</span>
-      <button class="exclusion-remove-btn" data-index="${i}" title="Remove">✕</button>
+      <button class="exclusion-remove-btn" data-domain="${escapeHtml(domain)}" title="Remove">✕</button>
     </div>
   `).join("");
 
   container.querySelectorAll(".exclusion-remove-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const idx     = parseInt(btn.dataset.index, 10);
+      // By value, not position: the list is re-read from storage here, and if
+      // it changed since this row was drawn, an index would remove a
+      // different domain from the one the user clicked.
+      const domain   = btn.dataset.domain;
       const settings = await loadSettings();
-      const updated  = settings.excludedDomains.filter((_, i) => i !== idx);
+      const updated  = settings.excludedDomains.filter((d) => d !== domain);
       await saveExcludedDomains(updated);
       renderExclusionList(updated, data);
       await renderCurrentPage(data);
-      Logger.info(LOG, `Removed excluded domain: ${settings.excludedDomains[idx]}`);
+      Logger.info(LOG, `Removed excluded domain: ${domain}`);
     });
   });
 }
@@ -996,9 +999,19 @@ async function init() {
       input.value = "";
       return;
     }
-    const updated = [...settings.excludedDomains, raw];
-    await saveExcludedDomains(updated);
+    // Through the worker, like the 🚫 button: it adds the entry AND purges the
+    // site (and its subdomains) from every stored day and the category cache.
+    // Adding it here directly only appended to the list, so a site excluded
+    // from Settings kept showing in the 7-day view.
+    try {
+      await excludeAndClearDomain(raw);
+    } catch (e) {
+      Logger.warn(LOG, `Exclude via worker failed, saving the entry only: ${e?.message}`);
+      await saveExcludedDomains([...settings.excludedDomains, raw]);
+    }
+    const updated = (await loadSettings()).excludedDomains;
     renderExclusionList(updated, todayData);
+    await applyPeriod();
     await renderCurrentPage(todayData, applyPeriod);
     Logger.info(LOG, `Added excluded domain: ${raw}`);
     input.value = "";
