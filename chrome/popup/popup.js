@@ -112,8 +112,14 @@ function getTodayKey() {
   return dayKeyForDate(new Date());
 }
 
-function getFaviconUrl(hostname) {
-  return `https://www.google.com/s2/favicons?sz=32&domain=${encodeURIComponent(hostname)}`;
+// Favicons come from Chrome's own favicon cache (the `favicon` permission),
+// not from a web service. The previous source, Google's s2/favicons endpoint,
+// was handed every hostname in the list each time the popup opened — intranet
+// and localhost names included. Chrome already holds an icon for every page the
+// user actually visited, so nothing needs to leave the device to show one.
+function getFaviconUrl(hostname, size = 32) {
+  const pageUrl = `https://${hostname}/`;
+  return chrome.runtime.getURL(`/_favicon/?pageUrl=${encodeURIComponent(pageUrl)}&size=${size}`);
 }
 
 // ─── Data loading ─────────────────────────────────────────────────────────────
@@ -229,7 +235,7 @@ function renderCategories(data) {
     const topSitesHtml = topSites.map((site) => `
       <div class="cat-top-site">
         <img class="cat-top-favicon"
-          src="https://www.google.com/s2/favicons?sz=16&domain=${encodeURIComponent(site.hostname)}"
+          src="${getFaviconUrl(site.hostname, 16)}"
           alt="" />
         <span class="cat-top-hostname">${escapeHtml(site.hostname)}</span>
         <span class="cat-top-time">${formatDuration(site.seconds)}</span>
