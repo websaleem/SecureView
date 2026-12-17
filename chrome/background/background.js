@@ -896,7 +896,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         await ready();
         await withStorageLock(async () => {
           _dataGeneration++;
-          await storageRemove(getTodayKey());
+          // Today's sites leave the classification cache too. It is a list of
+          // visited hostnames kept for up to 30 days, so clearing the day while
+          // keeping that list would leave the day's browsing recoverable.
+          const todayKey = getTodayKey();
+          const stored = await chrome.storage.local.get([todayKey, "br_cat_cache"]);
+          const hosts = Object.keys(stored[todayKey]?.domains || {});
+          const cache = stored.br_cat_cache;
+          if (hosts.length && cache && typeof cache === "object") {
+            hosts.forEach((h) => delete cache[h]);
+            await storageSet({ br_cat_cache: cache });
+          }
+          await storageRemove(todayKey);
           // Drop the in-flight span too, otherwise the seconds accumulated
           // since the last flush are written straight back after the clear.
           sessionStart = isUserIdle || !isWindowFocused ? null : Date.now();
