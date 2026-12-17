@@ -1,0 +1,8 @@
+{
+  "name": "secureview-cws-upload",
+  "private": true,
+  "description": "Pinned Chrome Web Store upload tool for .github/workflows/release.yml. Installed with npm ci so every transitive dependency is locked: this process receives the store refresh token.",
+  "dependencies": {
+    "chrome-webstore-upload-cli": "3.5.0"
+  }
+}
