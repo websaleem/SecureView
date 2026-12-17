@@ -289,6 +289,11 @@ async function categorizeUrlEnhanced(url, title) {
     return ruleResult;
   }
 
+  // Intranet, loopback and private-address hosts stay on the device, even
+  // with force_cloudfront on: their names and titles are internal, and the
+  // classifier cannot know them anyway.
+  if (isLocalOnlyHost(hostname)) return ruleResult;
+
   const apiCategory = await classifyWithCloudFront(url, hostname, title);
   if (!apiCategory) return ruleResult;
 

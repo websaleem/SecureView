@@ -13,6 +13,40 @@ function isSafeHostKey(hostname) {
   return typeof hostname === "string" && hostname.length > 0 && !UNSAFE_HOST_KEYS.has(hostname);
 }
 
+// Hosts that only make sense inside the user's own network: loopback, private
+// and link-local address ranges, single-label names, and the suffixes used for
+// intranets and local development. A hostname like these is not a public
+// website the classifier could know anything about, and its page title is
+// often internal (ticket summaries, router admin pages, dev servers). They are
+// categorised locally only: never sent to the classifier, never handed to a
+// third-party favicon service.
+const LOCAL_ONLY_SUFFIXES = [
+  ".local", ".localhost", ".internal", ".intranet", ".corp", ".lan", ".home",
+  ".home.arpa", ".test", ".invalid", ".localdomain",
+];
+
+function _isPrivateIPv4(host) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return false;
+  // Any IPv4 literal is treated as local-only: a site reached by bare address
+  // is almost always a device or an internal service, never a site a public
+  // classifier has an opinion on. The ranges are listed for the reader.
+  //   10/8, 127/8, 169.254/16, 172.16/12, 192.168/16, 100.64/10 (CGNAT), 0/8
+  return m.slice(1).every((o) => Number(o) <= 255);
+}
+
+function isLocalOnlyHost(hostname) {
+  if (typeof hostname !== "string" || !hostname) return true;
+  const host = hostname.toLowerCase().replace(/\.$/, "");
+  if (host === "localhost") return true;
+  // IPv6 literals arrive bracketed from URL().hostname.
+  if (host.startsWith("[") || host.includes(":")) return true;
+  if (_isPrivateIPv4(host)) return true;
+  // Single-label names ("jira", "router") only resolve on a local network.
+  if (!host.includes(".")) return true;
+  return LOCAL_ONLY_SUFFIXES.some((s) => host.endsWith(s));
+}
+
 // URL categorization rules based on domain patterns.
 //
 // This list is deliberately NOT exhaustive, and should not be grown into an
@@ -389,6 +423,6 @@ function categorizeUrl(url) {
 
 // Export for use in background.js and popup.js
 if (typeof module !== "undefined") {
-  module.exports = { categorizeUrl, CATEGORY_RULES, isSafeHostKey };
+  module.exports = { categorizeUrl, CATEGORY_RULES, isSafeHostKey, isLocalOnlyHost };
 }
 

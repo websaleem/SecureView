@@ -120,6 +120,23 @@ console.log('\n--- a site the backend cannot place is not re-sent every minute -
   check('asked again after a day', h.sent.length, 2);
 }
 
+console.log('\n--- intranet and local hosts are never sent for classification ---');
+{
+  const h = harness({ backendCategory: 'Technology' });
+  for (const [url, title] of [
+    ['http://localhost:3000/', 'Dev server'],
+    ['http://192.168.1.1/', 'ASUS Router Login'],
+    ['https://jira/browse/SEC-1', 'SEC-1 Credential leak'],
+    ['https://wiki.corp/page', 'Internal wiki'],
+    ['https://nas.local/', 'NAS'],
+    ['https://build.internal/', 'CI'],
+    ['http://[::1]:8080/', 'IPv6 dev'],
+  ]) { await h.load(url, title); h.advance(30); await h.tick(); }
+  check('nothing left the device', h.sent, []);
+  await h.load('https://public-site.example/', 'Public');
+  check('a public host still is classified', h.sent.map(b => b.hostname), ['public-site.example']);
+}
+
 console.log('\n--- a report payload stays under the WAF body limit ---');
 {
   const h = harness();

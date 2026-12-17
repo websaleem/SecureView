@@ -96,8 +96,14 @@
   </p>
   <p>
     <strong>No browsing data is sent if:</strong> the domain is already matched by the
-    built-in rule set and "Force AI Classification" is off, or the domain is on
-    your exclusion list.
+    built-in rule set and "Force AI Classification" is off, the domain is on
+    your exclusion list, or the site is on your own network. Local and intranet
+    hosts — <code>localhost</code>, IP addresses, single-word names such as
+    <code>jira</code> or <code>router</code>, and names ending in
+    <code>.local</code>, <code>.internal</code>, <code>.intranet</code>,
+    <code>.corp</code>, <code>.lan</code>, <code>.home.arpa</code> or
+    <code>.test</code> — are categorised on your device only, even with "Force AI
+    Classification" on.
   </p>
 
   <h2>3a. Email Reports</h2>
@@ -167,6 +173,7 @@
         more is recorded until you interact again. If the screen is locked, or the browser window loses focus,
         counting stops immediately rather than using that allowance.</li>
     <li><strong>content scripts (all sites)</strong> — required to detect user activity on every page so idle time is not counted. The content script reads only the page title and the fact that activity occurred; it does not read or transmit page content.</li>
+    <li><strong>favicon</strong> — to show each site's icon in the popup from Chrome's own icon cache, so no icon is fetched from a web service.</li>
     <li><strong>host_permissions</strong> — limited to the single AWS CloudFront endpoint used for AI categorization. SecureView no longer requests access to all URLs.</li>
   </ul>
 
@@ -221,9 +228,9 @@
     pressing submit does.
   </p>
   <p>
-    Favicon images displayed in the popup are fetched from Google's favicon service
-    (<code>www.google.com/s2/favicons</code>). This exposes the domain name to Google
-    for the purpose of retrieving an icon. No browsing time or category data is shared.
+    Favicon images displayed in the popup are read from Chrome's own favicon cache on
+    your device. No icon is fetched from Google or any other service, so displaying
+    the popup sends nothing anywhere.
   </p>
 
   <h2>8. Children's Privacy</h2>
