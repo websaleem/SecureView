@@ -313,6 +313,26 @@ def _bump_counter(email, field, limit):
         return False
 
 
+def _refund_counter(email, field):
+    """Give back one unit of today's counter, after a later check refused.
+
+    Conditional on the bucket still being today and the count above zero, so
+    a refund can never make the counter negative or touch yesterday's count.
+    """
+    try:
+        _ddb.update_item(
+            TableName=TABLE,
+            Key={"email": {"S": email}},
+            UpdateExpression="SET #c = #c - :one",
+            ConditionExpression="#b = :bucket AND #c > :zero",
+            ExpressionAttributeNames={"#b": f"{field}Day", "#c": field},
+            ExpressionAttributeValues={":bucket": {"S": _day_bucket()},
+                                       ":zero": {"N": "0"}, ":one": {"N": "1"}},
+        )
+    except _ddb.exceptions.ConditionalCheckFailedException:
+        pass
+
+
 def _reset_counter_if_new_day(email, field):
     """Zero a counter whose day bucket has rolled over.
 
@@ -830,6 +850,10 @@ def _subscribe(body):
         # cap, and both need a human to look.
         log.error(json.dumps({"event": "verify_global_cap_reached",
                               "cap": MAX_VERIFY_EMAILS_GLOBAL_PER_DAY}))
+        # Nothing was mailed, so the address keeps its allowance. Without the
+        # refund, a day on which someone exhausts the global cap also used up
+        # every real user's three per-address sends.
+        _refund_counter(email, "verifySent")
         return _resp(202, {"status": "pending"})
 
     confirm_url = f"{SITE_BASE}/report/confirm?{urlencode({'token': confirm_token})}"

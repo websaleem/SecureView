@@ -70,6 +70,13 @@ class FakeDDB:
             row[bucket_field] = vals[":bucket"]
             row[field] = {"N": str(current + 1 if same_day else 1)}
             return {}
+        if UpdateExpression == "SET #c = #c - :one":
+            field, bucket_field = names["#c"], names["#b"]
+            current = int(row.get(field, {}).get("N", "0"))
+            if row.get(bucket_field, {}).get("S") != vals[":bucket"]["S"] or current <= 0:
+                raise FakeConditionalCheckFailed()
+            row[field] = {"N": str(current - 1)}
+            return {}
         if ConditionExpression and "#b <> :bucket" in ConditionExpression:
             raise FakeConditionalCheckFailed()
         for frag, key in (("verified = :true", "verified"),):
@@ -526,6 +533,8 @@ for i in range(5):
     code, out = call("POST", "/report/subscribe", {"email": f"flood{i}@example.com", "clientId": "f" * 32})
 check("only the capped number are mailed", len(FAKE_SES.sent), 2)
 check("and the caller cannot tell", (code, out.get("status")), (202, "pending"))
+check("a refused address keeps its own daily allowance",
+      FAKE_DDB.rows["flood4@example.com"].get("verifySent", {}).get("N"), "0")
 rpt.MAX_VERIFY_EMAILS_GLOBAL_PER_DAY = 300
 FAKE_DDB.rows.pop(rpt.GLOBAL_COUNTER_KEY, None)
 
