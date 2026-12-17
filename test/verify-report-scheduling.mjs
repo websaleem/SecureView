@@ -174,17 +174,17 @@ console.log('\n--- an unconfirmed address is never mailed ---');
 }
 {
   // Address changed after confirming. Consent is per-address and does not
-  // transfer, so the backend will not recognise the new one — and the extension
-  // must re-check rather than reuse the old verdict.
-  const h = harness({ statusResponse: 'unknown', days: oneDay(dayKey(2026, 11, 8), 3600) });
+  // transfer. The backend still says the OLD address is verified, and checking
+  // that one used to wave a send to the NEW address through.
+  const h = harness({ statusResponse: 'verified', days: oneDay(dayKey(2026, 11, 8), 3600) });
   h.store.reportEmail = 'someone-else@example.com';
   h.store.report_state = { ...h.store.report_state, status: 'verified',
                            subscribedEmail: 'owner@example.com' };
   check('a changed, unconfirmed address is not mailed', await h.send(), 'not_verified');
   check('no /send request issued for it',
     h.calls.filter(c => c.url.endsWith('/send')).length, 0);
-  check('it did re-check instead of trusting the stale verdict',
-    h.calls.filter(c => c.url.endsWith('/status')).length, 1);
+  check('it does not ask the backend at all', h.calls.length, 0);
+  check('and leaves the old subscription state alone', h.store.report_state.status, 'verified');
 }
 
 // ── 7. nothing tracked ──────────────────────────────────────────────────────

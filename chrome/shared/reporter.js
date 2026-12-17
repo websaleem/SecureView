@@ -196,9 +196,16 @@ async function maybeSendReport(now = new Date()) {
   if (!isWithinSendWindow(frequency, now)) return "outside_window";
 
   const state = await _getReportState();
-  if (state.status !== "verified" || state.subscribedEmail !== email) {
-    // Unconfirmed, or the address changed since confirming. Check once per
-    // morning in case the user clicked the link since we last looked.
+  // The address in Settings is not the one this install subscribed — the user
+  // typed a new one and never committed it, so it was never sent for
+  // confirmation. Stop here. This used to fall through to refreshReportStatus,
+  // which checks state.subscribedEmail — the OLD address — got "verified",
+  // and then posted the report for the NEW, unconfirmed one. The backend
+  // refused it, the local status flipped to pending, and the next tick did it
+  // all again, every minute of every morning.
+  if (state.subscribedEmail !== email) return "not_verified";
+  if (state.status !== "verified") {
+    // Unconfirmed. Check in case the user clicked the link since we looked.
     const status = await refreshReportStatus();
     if (status !== "verified") return "not_verified";
   }
@@ -288,7 +295,8 @@ async function sendTestReport(now = new Date()) {
   if (!email) return "no_email";
 
   const state = await _getReportState();
-  if (state.status !== "verified" || state.subscribedEmail !== email) {
+  if (state.subscribedEmail !== email) return "not_verified";
+  if (state.status !== "verified") {
     const status = await refreshReportStatus();
     if (status !== "verified") return "not_verified";
   }
