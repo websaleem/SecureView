@@ -127,6 +127,32 @@ async function subscribeReportEmail(email) {
   }
 }
 
+/**
+ * Delete this install's subscription on the backend and forget it locally.
+ *
+ * Called when the user clears the address or commits a different one. Without
+ * it the backend kept the old address, its client secret and its unsubscribe
+ * token after the user had turned reports off. Local state is reset even if
+ * the call fails: the backend row then ages out on its own idle expiry.
+ */
+async function forgetReportEmail() {
+  const state = await _getReportState();
+  if (!state.subscribedEmail || !state.clientId) return "nothing";
+  let outcome = "forgotten";
+  try {
+    const { ok } = await _postReport("/forget", {
+      email: state.subscribedEmail,
+      clientId: state.clientId,
+    });
+    if (!ok) outcome = "error";
+  } catch (e) {
+    outcome = "error";
+    Logger.warn("REPORTS", `Forget failed: ${e?.message}`);
+  }
+  await _setReportState({ subscribedEmail: "", status: "none", sent: {}, lastError: "" });
+  return outcome;
+}
+
 /** Ask the backend whether the saved address has been confirmed yet. */
 async function refreshReportStatus() {
   const state = await _getReportState();
