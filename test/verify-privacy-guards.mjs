@@ -137,6 +137,19 @@ console.log('\n--- intranet and local hosts are never sent for classification --
   check('a public host still is classified', h.sent.map(b => b.hostname), ['public-site.example']);
 }
 
+console.log('\n--- excluding a domain covers its subdomains ---');
+{
+  const h = harness({ backendCategory: 'Technology', excluded: ['private-corp.example'] });
+  await h.load('https://mail.private-corp.example/inbox', 'Inbox - secret subject');
+  h.advance(60); await h.tick();
+  check('a subdomain is not sent', h.sent, []);
+  check('a subdomain is not stored', Object.keys(h.today().domains), []);
+  const day = { domains: { 'docs.private-corp.example': { hostname: 'docs.private-corp.example', seconds: 50, category: 'Technology', lastVisit: 1 },
+                           'notprivate-corp.example': { hostname: 'notprivate-corp.example', seconds: 40, category: 'Technology', lastVisit: 1 } } };
+  const report = h.build('daily', { data_2026_11_08: day }, new Date(2026, 10, 9, 9), ['private-corp.example']);
+  check('reports leave out subdomains but not lookalikes', report.domains.map(d => d.hostname), ['notprivate-corp.example']);
+}
+
 console.log('\n--- a report payload stays under the WAF body limit ---');
 {
   const h = harness();

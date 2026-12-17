@@ -13,6 +13,21 @@ function isSafeHostKey(hostname) {
   return typeof hostname === "string" && hostname.length > 0 && !UNSAFE_HOST_KEYS.has(hostname);
 }
 
+// Whether `hostname` is covered by an exclusion entry. An entry covers its own
+// host and every subdomain of it: excluding "example.com" also excludes
+// "mail.example.com". Exact matching left subdomains tracked, sent for
+// classification and mailed in reports, which is not what "exclude this
+// domain" means to anyone. Must stay in step with _excludedBy in report.js.
+function excludedBy(hostname, excludedDomains) {
+  if (typeof hostname !== "string" || !hostname) return null;
+  const host = hostname.toLowerCase().replace(/^www\./, "");
+  for (const d of excludedDomains || []) {
+    if (typeof d !== "string" || !d) continue;
+    if (host === d || host.endsWith("." + d)) return d;
+  }
+  return null;
+}
+
 // Hosts that only make sense inside the user's own network: loopback, private
 // and link-local address ranges, single-label names, and the suffixes used for
 // intranets and local development. A hostname like these is not a public
@@ -423,6 +438,6 @@ function categorizeUrl(url) {
 
 // Export for use in background.js and popup.js
 if (typeof module !== "undefined") {
-  module.exports = { categorizeUrl, CATEGORY_RULES, isSafeHostKey, isLocalOnlyHost };
+  module.exports = { categorizeUrl, CATEGORY_RULES, isSafeHostKey, isLocalOnlyHost, excludedBy };
 }
 
