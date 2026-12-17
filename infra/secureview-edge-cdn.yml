@@ -214,14 +214,19 @@ Resources:
                 # and unsubscribe are GETs from a mail client. Granting GET on
                 # /send, or POST on /confirm, would permit combinations no
                 # caller needs.
+                #
+                # Region and API id are taken from ApiDomainName
+                # (<api-id>.execute-api.<region>.amazonaws.com) rather than
+                # wildcarded, so the role reaches this one API only — not any
+                # API in the account that happens to share the stage and paths.
                 Resource:
-                  - !Sub "arn:aws:execute-api:*:${AWS::AccountId}:*/${ApiStageName}/POST/categorize"
-                  - !Sub "arn:aws:execute-api:*:${AWS::AccountId}:*/${ApiStageName}/POST/report/subscribe"
-                  - !Sub "arn:aws:execute-api:*:${AWS::AccountId}:*/${ApiStageName}/POST/report/status"
-                  - !Sub "arn:aws:execute-api:*:${AWS::AccountId}:*/${ApiStageName}/POST/report/send"
-                  - !Sub "arn:aws:execute-api:*:${AWS::AccountId}:*/${ApiStageName}/POST/report/forget"
-                  - !Sub "arn:aws:execute-api:*:${AWS::AccountId}:*/${ApiStageName}/GET/report/confirm"
-                  - !Sub "arn:aws:execute-api:*:${AWS::AccountId}:*/${ApiStageName}/GET/report/unsubscribe"
+                  - !Sub ["arn:aws:execute-api:${R}:${AWS::AccountId}:${Id}/${ApiStageName}/POST/categorize", {R: !Select [2, !Split [".", !Ref ApiDomainName]], Id: !Select [0, !Split [".", !Ref ApiDomainName]]}]
+                  - !Sub ["arn:aws:execute-api:${R}:${AWS::AccountId}:${Id}/${ApiStageName}/POST/report/subscribe", {R: !Select [2, !Split [".", !Ref ApiDomainName]], Id: !Select [0, !Split [".", !Ref ApiDomainName]]}]
+                  - !Sub ["arn:aws:execute-api:${R}:${AWS::AccountId}:${Id}/${ApiStageName}/POST/report/status", {R: !Select [2, !Split [".", !Ref ApiDomainName]], Id: !Select [0, !Split [".", !Ref ApiDomainName]]}]
+                  - !Sub ["arn:aws:execute-api:${R}:${AWS::AccountId}:${Id}/${ApiStageName}/POST/report/send", {R: !Select [2, !Split [".", !Ref ApiDomainName]], Id: !Select [0, !Split [".", !Ref ApiDomainName]]}]
+                  - !Sub ["arn:aws:execute-api:${R}:${AWS::AccountId}:${Id}/${ApiStageName}/POST/report/forget", {R: !Select [2, !Split [".", !Ref ApiDomainName]], Id: !Select [0, !Split [".", !Ref ApiDomainName]]}]
+                  - !Sub ["arn:aws:execute-api:${R}:${AWS::AccountId}:${Id}/${ApiStageName}/GET/report/confirm", {R: !Select [2, !Split [".", !Ref ApiDomainName]], Id: !Select [0, !Split [".", !Ref ApiDomainName]]}]
+                  - !Sub ["arn:aws:execute-api:${R}:${AWS::AccountId}:${Id}/${ApiStageName}/GET/report/unsubscribe", {R: !Select [2, !Split [".", !Ref ApiDomainName]], Id: !Select [0, !Split [".", !Ref ApiDomainName]]}]
 
   EdgeFunction:
     Type: AWS::Lambda::Function
