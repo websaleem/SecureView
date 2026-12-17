@@ -49,6 +49,9 @@ async function _getReportState() {
 async function _setReportState(patch) {
   const current = await _getReportState();
   const next = { ...current, ...patch };
+  // pruneSentHistory existed but nothing called it, so `sent` gained an entry
+  // every day for the life of the install.
+  if (patch.sent) next.sent = pruneSentHistory(next.sent);
   await chrome.storage.local.set({ [REPORT_STATE_KEY]: next });
   return next;
 }
