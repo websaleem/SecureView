@@ -177,6 +177,14 @@ Resources:
                   - wafv2:AssociateWebACL
                   - wafv2:TagResource
                 Resource: '*'
+              # The prod API stack's optional Bedrock spend alert. Budgets are
+              # addressed by name, so the grant is pinned to that one budget.
+              - Sid: ManageSpendBudget
+                Effect: Allow
+                Action:
+                  - budgets:ViewBudget
+                  - budgets:ModifyBudget
+                Resource: !Sub "arn:aws:budgets::${AWS::AccountId}:budget/secureview-bedrock-monthly"
               - Sid: DescribeLogGroups
                 Effect: Allow
                 Action: logs:DescribeLogGroups
