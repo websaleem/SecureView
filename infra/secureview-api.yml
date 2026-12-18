@@ -56,7 +56,65 @@ Parameters:
     Type: Number
     Default: 10
 
+  AlertEmail:
+    Type: String
+    Default: ''
+    Description: >-
+      Where Bedrock spend alerts go. Leave empty to create no budget. Only the
+      prod stack creates one: a budget filtered by service is account-wide, so
+      a second one on the dev stack would only send every alert twice.
+
+  BedrockMonthlyBudgetUsd:
+    Type: Number
+    Default: 20
+    Description: >-
+      Monthly Bedrock spend (USD) to alert on. /categorize is unauthenticated,
+      and the stage throttle above is the only hard ceiling on what it can
+      spend, so nothing else would tell you the endpoint is being used by
+      someone other than the extension.
+
+Conditions:
+  CreateSpendAlert: !And
+    - !Equals [!Ref Environment, prod]
+    - !Not [!Equals [!Ref AlertEmail, '']]
+
 Resources:
+  # ───────── Bedrock spend alert ─────────
+  # Mails AlertEmail at 80% of the monthly amount actually spent and when the
+  # month is forecast to exceed it. An alert, not a cap: AWS Budgets does not
+  # stop spend by itself.
+  BedrockSpendBudget:
+    Type: AWS::Budgets::Budget
+    Condition: CreateSpendAlert
+    Properties:
+      Budget:
+        BudgetName: secureview-bedrock-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref BedrockMonthlyBudgetUsd
+          Unit: USD
+        CostFilters:
+          Service:
+            - Amazon Bedrock
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref AlertEmail
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref AlertEmail
+
   # ───────── Classifier Lambda ─────────
   ClassifierRole:
     Type: AWS::IAM::Role

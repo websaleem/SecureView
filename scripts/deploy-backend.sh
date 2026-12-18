@@ -192,7 +192,8 @@ aws cloudformation deploy \
   --parameter-overrides \
     Environment="$ENV" \
     ArtifactBucket="$API_ARTIFACTS" \
-    ClassifierArtifactKey="$CLASSIFIER_KEY"
+    ClassifierArtifactKey="$CLASSIFIER_KEY" \
+    AlertEmail="${SECUREVIEW_ALERT_EMAIL:-}"
 
 api_out() {
   aws cloudformation describe-stacks --region "$API_REGION" --stack-name "$API_STACK" \

@@ -51,35 +51,26 @@ in the built zip.
 
 ### Shipping a release
 
-Two conditions must BOTH hold for a push to reach the store — miss either one and
-the run either never starts or builds a zip and quietly skips the upload:
-
-1. **The commit touches `chrome/**`.** The workflow's `paths:` filter ignores
-   everything else, so a docs- or workflow-only commit triggers no run at all.
-2. **The commit message contains `[deploy]`.** Without it the job builds and
-   archives the zip but skips the publish step. This is the gate that makes an
-   ordinary push safe: routine commits to `main` never ship to users by accident.
+Pushes to `main` and `dev` that touch `chrome/**` build the zip and archive it as a
+workflow artifact, but never publish. Publishing is always a manual run:
 
 ```bash
 # 1. Bump version in chrome/manifest.json (a version already live on that
 #    listing is rejected by the store; the two channels version independently).
-# 2. Commit with the [deploy] marker, touching something under chrome/:
-git commit -m "release: 1.0.10 [deploy]"
-
-# 3. Push to the channel's branch:
-git push origin dev      # beta       -> CWS_EXTENSION_ID_BETA
-git push origin main     # production -> CWS_EXTENSION_ID
-
-# 4. Watch the workflow in GitHub Actions; it will:
+# 2. Merge or push to the channel's branch:
+#      dev  -> beta        (CWS_EXTENSION_ID_BETA)
+#      main -> production  (CWS_EXTENSION_ID)
+# 3. Actions -> Deploy Chrome Extension -> Run workflow, pick that branch, and
+#    tick "Publish to Chrome Web Store". The run will:
 #    - build the zip with the right channel (beta for dev, production for main)
 #    - upload + auto-publish via chrome-webstore-upload-cli
 #    - archive the zip as a workflow artifact for 90 days (even if upload fails)
 ```
 
-To publish without a code change — re-running a release whose upload failed on
-credentials, for instance — use **Actions → Deploy Chrome Extension → Run
-workflow**, pick the branch, and tick **Publish to Chrome Web Store**. That path
-bypasses both conditions above.
+The publish step only runs on `main` or `dev`. Earlier versions also published any
+push whose commit message contained `[deploy]`; that was removed because a squash
+merge copies a pull request's commit messages, so a contributor could trigger a
+release just by writing the marker in their own commit.
 
 Chrome Web Store review usually clears within a few hours for an established item.
 
