@@ -33,7 +33,17 @@ jobs:
         run: ./scripts/build-zip.sh
 
       - name: Upload + publish to Chrome Web Store
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_extension == true) || contains(github.event.head_commit.message, '[deploy]') }}
+        # Publishing is a deliberate, manual act: Actions -> Run workflow, with
+        # "Publish to Chrome Web Store" ticked, on main or dev. It used to also
+        # fire on any push whose commit message contained "[deploy]", but that
+        # message is not always yours: a squash merge copies the PR's commit
+        # messages into it, so a contributor's "[deploy]" would ship their
+        # change to every user the moment it was merged.
+        #
+        # Limited to main and dev because the extension id is chosen by branch
+        # (main -> production, anything else -> beta), so a run on a feature
+        # branch would otherwise publish that branch to beta testers.
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_extension == true && (github.ref_name == 'main' || github.ref_name == 'dev') }}
         env:
           CWS_CLIENT_ID:     ${{ secrets.CWS_CLIENT_ID }}
           CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
