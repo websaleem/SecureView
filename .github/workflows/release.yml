@@ -20,9 +20,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "20"
 
@@ -42,9 +42,13 @@ jobs:
         run: |
           ZIP=$(ls SecureView*.zip | head -1)
           test -f "$ZIP" || { echo "no zip produced"; exit 1; }
-          # Exact version, not @3: this process receives the Web Store refresh
-          # token, and a floating range would run whatever 3.x is published next.
-          npx --yes chrome-webstore-upload-cli@3.5.0 upload \
+          # Installed from a committed lockfile, not `npx pkg@version`: this
+          # process receives the Web Store refresh token, which can publish an
+          # update to every user. npx pinned only the top-level package and
+          # resolved its dependency tree fresh on every run; npm ci installs
+          # exactly the locked tree, with install scripts disabled.
+          npm ci --prefix tools/cws-upload --ignore-scripts --no-audit --no-fund
+          tools/cws-upload/node_modules/.bin/chrome-webstore-upload upload \
             --source "$ZIP" \
             --extension-id  "$CWS_EXTENSION_ID" \
             --client-id     "$CWS_CLIENT_ID" \
@@ -55,7 +59,7 @@ jobs:
       # always(): if the store upload fails — an expired CWS_REFRESH_TOKEN is the
       # usual cause — the zip is still the artifact you want, so you can publish
       # it by hand from the developer dashboard instead of re-running the build.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: SecureView-${{ github.ref_name }}

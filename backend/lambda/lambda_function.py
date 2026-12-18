@@ -28,7 +28,7 @@ logger.setLevel(logging.INFO)
 CATEGORIZE_PATH = "/categorize"
 
 # POST with a JSON body, from the extension's service worker.
-REPORT_POST_PATHS = ("/report/subscribe", "/report/status", "/report/send")
+REPORT_POST_PATHS = ("/report/subscribe", "/report/status", "/report/send", "/report/forget")
 
 # GET with no body, from a browser: the links people click in their email.
 REPORT_GET_PATHS = ("/report/confirm", "/report/unsubscribe")

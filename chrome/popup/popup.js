@@ -112,8 +112,14 @@ function getTodayKey() {
   return dayKeyForDate(new Date());
 }
 
-function getFaviconUrl(hostname) {
-  return `https://www.google.com/s2/favicons?sz=32&domain=${encodeURIComponent(hostname)}`;
+// Favicons come from Chrome's own favicon cache (the `favicon` permission),
+// not from a web service. The previous source, Google's s2/favicons endpoint,
+// was handed every hostname in the list each time the popup opened — intranet
+// and localhost names included. Chrome already holds an icon for every page the
+// user actually visited, so nothing needs to leave the device to show one.
+function getFaviconUrl(hostname, size = 32) {
+  const pageUrl = `https://${hostname}/`;
+  return chrome.runtime.getURL(`/_favicon/?pageUrl=${encodeURIComponent(pageUrl)}&size=${size}`);
 }
 
 // ─── Data loading ─────────────────────────────────────────────────────────────
@@ -229,7 +235,7 @@ function renderCategories(data) {
     const topSitesHtml = topSites.map((site) => `
       <div class="cat-top-site">
         <img class="cat-top-favicon"
-          src="https://www.google.com/s2/favicons?sz=16&domain=${encodeURIComponent(site.hostname)}"
+          src="${getFaviconUrl(site.hostname, 16)}"
           alt="" />
         <span class="cat-top-hostname">${escapeHtml(site.hostname)}</span>
         <span class="cat-top-time">${formatDuration(site.seconds)}</span>
@@ -368,7 +374,10 @@ async function renderCurrentPage(data, refresh) {
 
     const hostname   = new URL(tab.url).hostname.replace(/^www\./, "");
     const settings   = await loadSettings();
-    const isExcluded = settings.excludedDomains.includes(hostname);
+    // The entry that covers this site — itself or a parent domain — so the
+    // unlock button removes the entry that is actually doing the excluding.
+    const excludedEntry = excludedBy(hostname, settings.excludedDomains);
+    const isExcluded = excludedEntry !== null;
 
     const stored   = data.domains[hostname];
     const category = stored
@@ -386,14 +395,15 @@ async function renderCurrentPage(data, refresh) {
       el.classList.add("is-excluded");
       document.querySelector(".current-label").textContent = "Excluded:";
       btn.textContent = "🔓";
-      btn.title       = "Remove from exclusion list";
+      btn.title       = `Remove ${excludedBy(hostname, settings.excludedDomains) || hostname} from exclusion list`;
       btn.onclick     = async () => {
         const s       = await loadSettings();
-        const updated = s.excludedDomains.filter((d) => d !== hostname);
+        const entry   = excludedBy(hostname, s.excludedDomains) || hostname;
+        const updated = s.excludedDomains.filter((d) => d !== entry);
         await saveExcludedDomains(updated);
         renderExclusionList(updated, data);
         applyActiveState();
-        Logger.info(LOG, `Removed ${hostname} from exclusion list`);
+        Logger.info(LOG, `Removed ${entry} from exclusion list`);
       };
     }
 
@@ -455,22 +465,25 @@ function renderExclusionList(domains, data) {
     container.innerHTML = `<div class="exclusion-empty">No domains excluded yet</div>`;
     return;
   }
-  container.innerHTML = domains.map((domain, i) => `
-    <div class="exclusion-item" data-index="${i}">
+  container.innerHTML = domains.map((domain) => `
+    <div class="exclusion-item">
       <span class="exclusion-item-domain">${escapeHtml(domain)}</span>
-      <button class="exclusion-remove-btn" data-index="${i}" title="Remove">✕</button>
+      <button class="exclusion-remove-btn" data-domain="${escapeHtml(domain)}" title="Remove">✕</button>
     </div>
   `).join("");
 
   container.querySelectorAll(".exclusion-remove-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const idx     = parseInt(btn.dataset.index, 10);
+      // By value, not position: the list is re-read from storage here, and if
+      // it changed since this row was drawn, an index would remove a
+      // different domain from the one the user clicked.
+      const domain   = btn.dataset.domain;
       const settings = await loadSettings();
-      const updated  = settings.excludedDomains.filter((_, i) => i !== idx);
+      const updated  = settings.excludedDomains.filter((d) => d !== domain);
       await saveExcludedDomains(updated);
       renderExclusionList(updated, data);
       await renderCurrentPage(data);
-      Logger.info(LOG, `Removed excluded domain: ${settings.excludedDomains[idx]}`);
+      Logger.info(LOG, `Removed excluded domain: ${domain}`);
     });
   });
 }
@@ -853,6 +866,16 @@ async function init() {
     }
     try {
       await persistReportPrefs(email, currentFreq());
+      // A deliberate change away from a subscribed address (Enter or leaving
+      // the field — never the debounced mid-typing save) deletes the old
+      // subscription on the backend, instead of leaving it stored there.
+      if (subscribe) {
+        const prior = await new Promise((resolve) =>
+          chrome.storage.local.get(["report_state"], (r) => resolve(r.report_state || {})));
+        if (prior.subscribedEmail && prior.subscribedEmail !== email) {
+          await chrome.runtime.sendMessage({ type: "FORGET_REPORT_EMAIL" }).catch(() => null);
+        }
+      }
       if (!email) {
         setReportMsg("Saved — reports off.", "ok");
         await paintReportStatus();
@@ -976,9 +999,19 @@ async function init() {
       input.value = "";
       return;
     }
-    const updated = [...settings.excludedDomains, raw];
-    await saveExcludedDomains(updated);
+    // Through the worker, like the 🚫 button: it adds the entry AND purges the
+    // site (and its subdomains) from every stored day and the category cache.
+    // Adding it here directly only appended to the list, so a site excluded
+    // from Settings kept showing in the 7-day view.
+    try {
+      await excludeAndClearDomain(raw);
+    } catch (e) {
+      Logger.warn(LOG, `Exclude via worker failed, saving the entry only: ${e?.message}`);
+      await saveExcludedDomains([...settings.excludedDomains, raw]);
+    }
+    const updated = (await loadSettings()).excludedDomains;
     renderExclusionList(updated, todayData);
+    await applyPeriod();
     await renderCurrentPage(todayData, applyPeriod);
     Logger.info(LOG, `Added excluded domain: ${raw}`);
     input.value = "";

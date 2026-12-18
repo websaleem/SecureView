@@ -2,7 +2,7 @@
 
 ## Overview
 
-SecureView is a Chrome Extension (Manifest V3) that gives you a clear picture of how you spend your time online. It tracks active browsing time per site, automatically categorizes every domain into one of many categories (Technology, Entertainment, Productivity, and more), and surfaces the data through a clean popup UI. The popup has a **Today / 7 days** toggle: today gives you the live picture, while the 7-day view aggregates the last week and shows a per-day breakdown so you can see how your time shifted across days. For sites it cannot classify by rule, it falls back to a cloud classifier — Amazon Bedrock, reached through a serverless AWS pipeline. Categorization is not local: the extension ships no API key or shared secret of any kind, because the request is signed at the CloudFront edge where the browser never sees the credential. Only the site's hostname and the page title are sent for categorization — never the URL, so paths, query strings and fragments (where search terms, auth tokens and session ids sit) never leave the device. Excluded sites are never sent at all. Categorization happens immediately when a page loads, driven by the content script. The popup updates live as soon as a category is written to storage. Optionally, a daily or weekly summary can be emailed to an address you enter and confirm (see [Email reports](#email-reports)). Built with pure vanilla JavaScript; no bundler, no dependencies.
+SecureView is a Chrome Extension (Manifest V3) that gives you a clear picture of how you spend your time online. It tracks active browsing time per site, automatically categorizes every domain into one of many categories (Technology, Entertainment, Productivity, and more), and surfaces the data through a clean popup UI. The popup has a **Today / 7 days** toggle: today gives you the live picture, while the 7-day view aggregates the last week and shows a per-day breakdown so you can see how your time shifted across days. For sites it cannot classify by rule, it falls back to a cloud classifier — Amazon Bedrock, reached through a serverless AWS pipeline. Categorization is not local: the extension ships no API key or shared secret of any kind, because the request is signed at the CloudFront edge where the browser never sees the credential. Only the site's hostname and the page title are sent for categorization — never the URL, so paths, query strings and fragments (where search terms, auth tokens and session ids sit) never leave the device. Excluded sites are never sent at all, and neither are intranet or local hosts (localhost, IP addresses, single-label names, `.local`/`.internal`/`.corp` and similar), which are categorized on-device only. Categorization happens immediately when a page loads, driven by the content script. The popup updates live as soon as a category is written to storage. Optionally, a daily or weekly summary can be emailed to an address you enter and confirm (see [Email reports](#email-reports)). Built with pure vanilla JavaScript; no bundler, no dependencies.
 
 ## Installation
 
@@ -378,12 +378,15 @@ Endpoints, all under `/report` on the same distribution and signer as `/categori
 | `/report/subscribe` | POST | Start or resend confirmation for an address |
 | `/report/status` | POST | Whether this install's address is confirmed |
 | `/report/send` | POST | Render and mail one report to a confirmed address |
+| `/report/forget` | POST | Delete this install's subscription (sent when the address is cleared or replaced) |
 | `/report/confirm` | GET | Confirmation page and button |
 | `/report/unsubscribe` | GET | Unsubscribe page and button |
 
 Abuse limits, enforced in `backend/lambda/report/lambda_function.py`: 3 confirmation
 emails per address per day, 300 confirmation emails per day overall, and 4 reports
-per address per day. Unconfirmed subscriptions expire on their own.
+per address per day. Unconfirmed subscriptions expire after 7 days, and confirmed
+ones after 90 days with no report sent (renewed on every send), so an uninstalled
+install's address does not stay stored.
 
 Beta builds show a **Send now** button in Settings that mails today's data
 immediately to the confirmed address. Production builds do not have it.

@@ -3,6 +3,9 @@
 
 (function () {
   const LOG = "CONTENT";
+  // This script's console is the PAGE's console, so its logs never name the
+  // site or quote the title: those belong to the user, not to whoever later
+  // opens DevTools on this page.
 
   // Listeners are registered synchronously below, BEFORE the logger's config is
   // read. This used to be an async IIFE that awaited Logger.init() first, so a
@@ -11,7 +14,7 @@
   // attached, and the script silently did nothing for that tab. Whether debug
   // logging is on has no business gating whether the extension works.
   Logger.init()
-    .then(() => Logger.debug(LOG, `Loaded content script: ${location.hostname}`))
+    .then(() => Logger.debug(LOG, "Loaded content script"))
     .catch(() => { /* logging config unavailable; tracking continues regardless */ });
 
   // ─── Title reporting ────────────────────────────────────────────────────────
@@ -24,7 +27,7 @@
     const title = document.title;
     if (!title || title === _lastReportedTitle) return;
     _lastReportedTitle = title;
-    Logger.debug(LOG, `Reporting title (${reason}): "${title}"`);
+    Logger.debug(LOG, `Reporting title (${reason}), ${title.length} chars`);
     // No url field: the background reads sender.tab.url instead, because a page
     // controls what its content script can claim. Sending location.href anyway
     // meant the full URL — query string and fragment included — travelled in a
@@ -61,7 +64,7 @@
     // "attended" for as long as it stayed in the foreground.
     if (event && event.isTrusted === false) return;
     if (activityTimeout) return; // Already scheduled
-    Logger.debug(LOG, `User activity detected on: ${location.hostname}`);
+    Logger.debug(LOG, "User activity detected");
     chrome.runtime.sendMessage({ type: "USER_ACTIVE" }).catch(() => {});
     activityTimeout = setTimeout(() => {
       activityTimeout = null;
@@ -77,7 +80,7 @@
   // Visibility change (tab switching via keyboard or mobile)
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
-      Logger.debug(LOG, `Tab became visible: ${location.hostname}`);
+      Logger.debug(LOG, "Tab became visible");
       reportActivity();
       reportTitle("visible"); // Re-report title in case it changed while tab was hidden
     }

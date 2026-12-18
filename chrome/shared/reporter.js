@@ -49,6 +49,9 @@ async function _getReportState() {
 async function _setReportState(patch) {
   const current = await _getReportState();
   const next = { ...current, ...patch };
+  // pruneSentHistory existed but nothing called it, so `sent` gained an entry
+  // every day for the life of the install.
+  if (patch.sent) next.sent = pruneSentHistory(next.sent);
   await chrome.storage.local.set({ [REPORT_STATE_KEY]: next });
   return next;
 }
@@ -127,6 +130,32 @@ async function subscribeReportEmail(email) {
   }
 }
 
+/**
+ * Delete this install's subscription on the backend and forget it locally.
+ *
+ * Called when the user clears the address or commits a different one. Without
+ * it the backend kept the old address, its client secret and its unsubscribe
+ * token after the user had turned reports off. Local state is reset even if
+ * the call fails: the backend row then ages out on its own idle expiry.
+ */
+async function forgetReportEmail() {
+  const state = await _getReportState();
+  if (!state.subscribedEmail || !state.clientId) return "nothing";
+  let outcome = "forgotten";
+  try {
+    const { ok } = await _postReport("/forget", {
+      email: state.subscribedEmail,
+      clientId: state.clientId,
+    });
+    if (!ok) outcome = "error";
+  } catch (e) {
+    outcome = "error";
+    Logger.warn("REPORTS", `Forget failed: ${e?.message}`);
+  }
+  await _setReportState({ subscribedEmail: "", status: "none", sent: {}, lastError: "" });
+  return outcome;
+}
+
 /** Ask the backend whether the saved address has been confirmed yet. */
 async function refreshReportStatus() {
   const state = await _getReportState();
@@ -170,9 +199,16 @@ async function maybeSendReport(now = new Date()) {
   if (!isWithinSendWindow(frequency, now)) return "outside_window";
 
   const state = await _getReportState();
-  if (state.status !== "verified" || state.subscribedEmail !== email) {
-    // Unconfirmed, or the address changed since confirming. Check once per
-    // morning in case the user clicked the link since we last looked.
+  // The address in Settings is not the one this install subscribed — the user
+  // typed a new one and never committed it, so it was never sent for
+  // confirmation. Stop here. This used to fall through to refreshReportStatus,
+  // which checks state.subscribedEmail — the OLD address — got "verified",
+  // and then posted the report for the NEW, unconfirmed one. The backend
+  // refused it, the local status flipped to pending, and the next tick did it
+  // all again, every minute of every morning.
+  if (state.subscribedEmail !== email) return "not_verified";
+  if (state.status !== "verified") {
+    // Unconfirmed. Check in case the user clicked the link since we looked.
     const status = await refreshReportStatus();
     if (status !== "verified") return "not_verified";
   }
@@ -262,7 +298,8 @@ async function sendTestReport(now = new Date()) {
   if (!email) return "no_email";
 
   const state = await _getReportState();
-  if (state.status !== "verified" || state.subscribedEmail !== email) {
+  if (state.subscribedEmail !== email) return "not_verified";
+  if (state.status !== "verified") {
     const status = await refreshReportStatus();
     if (status !== "verified") return "not_verified";
   }

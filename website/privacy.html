@@ -96,8 +96,14 @@
   </p>
   <p>
     <strong>No browsing data is sent if:</strong> the domain is already matched by the
-    built-in rule set and "Force AI Classification" is off, or the domain is on
-    your exclusion list.
+    built-in rule set and "Force AI Classification" is off, the domain is on
+    your exclusion list, or the site is on your own network. Local and intranet
+    hosts — <code>localhost</code>, IP addresses, single-word names such as
+    <code>jira</code> or <code>router</code>, and names ending in
+    <code>.local</code>, <code>.internal</code>, <code>.intranet</code>,
+    <code>.corp</code>, <code>.lan</code>, <code>.home.arpa</code> or
+    <code>.test</code> — are categorised on your device only, even with "Force AI
+    Classification" on.
   </p>
 
   <h2>3a. Email Reports</h2>
@@ -140,11 +146,13 @@
     holding your email address, whether it has been confirmed, an identifier for your
     installation, and the identifier of the last period sent for each frequency — that last one
     is what stops the same report being emailed twice. An address entered but never confirmed is
-    deleted automatically after 7 days.
+    deleted automatically after 7 days, and a confirmed one is deleted automatically after
+    90 days in which no report was sent to it (for example, after you uninstall SecureView).
   </p>
   <p>
     <strong>Stopping them.</strong> Clear the email address in Settings, or use the unsubscribe
-    link at the foot of any report; unsubscribing deletes the record described above. Mail is
+    link at the foot of any report. Either one deletes the record described above; so does
+    replacing the address with a different one. Mail is
     sent from <code>verify@secureview.websaleem.com</code>, which is not monitored — replies are not read, and
     questions should go through
     <a href="https://secureview.websaleem.com/contact-support.html">Contact Support</a>.
@@ -167,17 +175,18 @@
         more is recorded until you interact again. If the screen is locked, or the browser window loses focus,
         counting stops immediately rather than using that allowance.</li>
     <li><strong>content scripts (all sites)</strong> — required to detect user activity on every page so idle time is not counted. The content script reads only the page title and the fact that activity occurred; it does not read or transmit page content.</li>
+    <li><strong>favicon</strong> — to show each site's icon in the popup from Chrome's own icon cache, so no icon is fetched from a web service.</li>
     <li><strong>host_permissions</strong> — limited to the single AWS CloudFront endpoint used for AI categorization. SecureView no longer requests access to all URLs.</li>
   </ul>
 
   <h2>5. Your Controls</h2>
   <ul>
-    <li><strong>Clear today's data</strong> — the 🗑 button in the popup permanently removes all browsing data for the current day.</li>
-    <li><strong>Exclude domains</strong> — add any domain to the Excluded Domains list in Settings. Excluded domains are never tracked or sent for classification. You can also exclude the currently active site instantly using the 🚫 button in the current-page bar; this simultaneously removes the tracking data recorded for that domain on every stored day, and its entry in the classification cache. A domain on the list is also left out of email reports, including for days before you excluded it. Tap 🔓 on an excluded site to restore tracking.</li>
+    <li><strong>Clear today's data</strong> — the 🗑 button in the popup permanently removes all browsing data for the current day, and today's sites from the classification cache.</li>
+    <li><strong>Exclude domains</strong> — add any domain to the Excluded Domains list in Settings. Excluded domains, and every subdomain of them (excluding <code>example.com</code> also excludes <code>mail.example.com</code>), are never tracked or sent for classification. You can also exclude the currently active site instantly using the 🚫 button in the current-page bar; this simultaneously removes the tracking data recorded for that domain on every stored day, and its entry in the classification cache. A domain on the list is also left out of email reports, including for days before you excluded it. Tap 🔓 on an excluded site to restore tracking.</li>
     <li><strong>Toggle AI categorization</strong> — disable the "Force AI Classification" setting to prevent any network requests for sites already matched by built-in rules.</li>
     <li><strong>Debug logging</strong> — logging is enabled by default in beta builds and disabled in production. It can be toggled in Settings and writes only to the local browser console.</li>
     <li><strong>Email reports</strong> — off by default. They require both an address and a confirmation click, and stop the moment you clear the address or use the unsubscribe link in a report.</li>
-    <li><strong>Uninstall</strong> — removing the extension deletes all locally stored data. If you had confirmed an email address, unsubscribe first: uninstalling removes local data but does not delete the subscription record.</li>
+    <li><strong>Uninstall</strong> — removing the extension deletes all locally stored data. If you had confirmed an email address, clear it in Settings first; otherwise the subscription record is deleted automatically after 90 days without a report.</li>
   </ul>
 
   <h2>6. Data Retention</h2>
@@ -188,6 +197,14 @@
     the whole of the previous Monday to report on — at seven days, the first day of that week
     would already have been deleted. You can also clear today's data at any time via the popup.
     Uninstalling the extension removes all locally stored data.
+  </p>
+  <p>
+    The classification cache (<code>br_cat_cache</code>, section 3) is kept separately and
+    for longer: it holds the hostname, category and lookup time of each site sent for
+    classification, for up to <strong>30 days</strong> (one day for a site the service could
+    not place), so the same site is not sent again on every visit. It holds no times spent,
+    titles or URLs. Clearing today's data also removes today's sites from this cache, and
+    excluding a site removes it immediately.
   </p>
   <p>
     That covers the data held on your device, which is all of your browsing history.
@@ -214,16 +231,14 @@
     The support and uninstall-feedback forms on this website are delivered by
     <strong>Formspree</strong> (<code>formspree.io</code>). If you choose to submit one,
     the name, email address, topic and message you type are sent to Formspree, which
-    forwards them to us; their own privacy practices apply. This is the only place
-    SecureView asks for an email address, it is never taken from the extension, and
-    nothing is sent unless you submit the form yourself. Note that uninstalling the
+    forwards them to us; their own privacy practices apply. The forms are separate from the email-report address you may enter in the extension (section 3a); nothing typed into one is shared with the other, and nothing is sent unless you submit the form yourself. Note that uninstalling the
     extension opens the feedback page automatically — opening it sends nothing; only
     pressing submit does.
   </p>
   <p>
-    Favicon images displayed in the popup are fetched from Google's favicon service
-    (<code>www.google.com/s2/favicons</code>). This exposes the domain name to Google
-    for the purpose of retrieving an icon. No browsing time or category data is shared.
+    Favicon images displayed in the popup are read from Chrome's own favicon cache on
+    your device. No icon is fetched from Google or any other service, so displaying
+    the popup sends nothing anywhere.
   </p>
 
   <h2>8. Children's Privacy</h2>

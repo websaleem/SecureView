@@ -149,7 +149,21 @@ async function fetchWithRetry(url, options, attempt = 0) {
   }
 }
 
-async function classifyWithCloudFront(url, hostname, title) {
+// One request per hostname at a time. The eager categorization on page load
+// and the flush that closes the same page's span both miss the cache until the
+// first answer lands, and each used to make its own network call.
+const _inFlight = new Map();
+
+function classifyWithCloudFront(url, hostname, title) {
+  const pending = _inFlight.get(hostname);
+  if (pending) return pending;
+  const p = _classifyWithCloudFront(url, hostname, title)
+    .finally(() => _inFlight.delete(hostname));
+  _inFlight.set(hostname, p);
+  return p;
+}
+
+async function _classifyWithCloudFront(url, hostname, title) {
   const cache = await getBRCache();
   const cached = readCachedCategory(cache, hostname);
   if (cached) {
@@ -288,6 +302,11 @@ async function categorizeUrlEnhanced(url, title) {
   } catch {
     return ruleResult;
   }
+
+  // Intranet, loopback and private-address hosts stay on the device, even
+  // with force_cloudfront on: their names and titles are internal, and the
+  // classifier cannot know them anyway.
+  if (isLocalOnlyHost(hostname)) return ruleResult;
 
   const apiCategory = await classifyWithCloudFront(url, hostname, title);
   if (!apiCategory) return ruleResult;

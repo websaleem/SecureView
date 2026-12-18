@@ -86,6 +86,15 @@ CONFIRM_TTL_SECONDS = 7 * 24 * 3600
 # nothing about who it belongs to.
 CONFIRMED_LINK_GRACE_SECONDS = 7 * 24 * 3600
 
+# How long a CONFIRMED subscription lives without a report being sent.
+#
+# Confirmed rows used to have no expiry at all, so an install that was
+# uninstalled, or whose user simply cleared the address, left the email, its
+# client secret and its unsubscribe token in the table forever. The TTL is
+# pushed forward on confirmation and on every report sent; only the owning
+# install can do either, so a stranger cannot shorten or extend it.
+VERIFIED_IDLE_TTL_SECONDS = 90 * 24 * 3600
+
 # Verification emails per address per day. The point is not to stop one person
 # subscribing twice; it is to stop an address being mailed over and over by
 # someone who does not own it.
@@ -302,6 +311,26 @@ def _bump_counter(email, field, limit):
         return True
     except _ddb.exceptions.ConditionalCheckFailedException:
         return False
+
+
+def _refund_counter(email, field):
+    """Give back one unit of today's counter, after a later check refused.
+
+    Conditional on the bucket still being today and the count above zero, so
+    a refund can never make the counter negative or touch yesterday's count.
+    """
+    try:
+        _ddb.update_item(
+            TableName=TABLE,
+            Key={"email": {"S": email}},
+            UpdateExpression="SET #c = #c - :one",
+            ConditionExpression="#b = :bucket AND #c > :zero",
+            ExpressionAttributeNames={"#b": f"{field}Day", "#c": field},
+            ExpressionAttributeValues={":bucket": {"S": _day_bucket()},
+                                       ":zero": {"N": "0"}, ":one": {"N": "1"}},
+        )
+    except _ddb.exceptions.ConditionalCheckFailedException:
+        pass
 
 
 def _reset_counter_if_new_day(email, field):
@@ -821,6 +850,10 @@ def _subscribe(body):
         # cap, and both need a human to look.
         log.error(json.dumps({"event": "verify_global_cap_reached",
                               "cap": MAX_VERIFY_EMAILS_GLOBAL_PER_DAY}))
+        # Nothing was mailed, so the address keeps its allowance. Without the
+        # refund, a day on which someone exhausts the global cap also used up
+        # every real user's three per-address sends.
+        _refund_counter(email, "verifySent")
         return _resp(202, {"status": "pending"})
 
     confirm_url = f"{SITE_BASE}/report/confirm?{urlencode({'token': confirm_token})}"
@@ -925,12 +958,13 @@ def _confirm(params):
         TableName=TABLE,
         Key={"email": {"S": email}},
         UpdateExpression=("SET verified = :true, clientId = :cid, "
-                          "confirmedToken = :t, confirmedUntil = :until "
-                          "REMOVE confirmToken, confirmExpires, pendingClientId, #ttl"),
+                          "confirmedToken = :t, confirmedUntil = :until, #ttl = :ttl "
+                          "REMOVE confirmToken, confirmExpires, pendingClientId"),
         ExpressionAttributeNames={"#ttl": "ttl"},
         ExpressionAttributeValues={":true": {"BOOL": True}, ":cid": {"S": pending},
                                    ":t": {"S": token},
-                                   ":until": {"N": str(_now() + CONFIRMED_LINK_GRACE_SECONDS)}},
+                                   ":until": {"N": str(_now() + CONFIRMED_LINK_GRACE_SECONDS)},
+                                   ":ttl": {"N": str(_now() + VERIFIED_IDLE_TTL_SECONDS)}},
     )
     log.info(json.dumps({"event": "address_confirmed"}))
     return _confirmed_page()
@@ -1004,13 +1038,51 @@ def _send(body):
     _ddb.update_item(
         TableName=TABLE,
         Key={"email": {"S": email}},
-        UpdateExpression=f"SET {sent_key} = :w, lastSentAt = :now",
-        ExpressionAttributeValues={":w": {"S": report["windowId"]}, ":now": {"N": str(_now())}},
+        UpdateExpression=f"SET {sent_key} = :w, lastSentAt = :now, #ttl = :ttl",
+        ExpressionAttributeNames={"#ttl": "ttl"},
+        ExpressionAttributeValues={":w": {"S": report["windowId"]}, ":now": {"N": str(_now())},
+                                   ":ttl": {"N": str(_now() + VERIFIED_IDLE_TTL_SECONDS)}},
     )
     log.info(json.dumps({"event": "report_sent", "frequency": report["frequency"],
                          "domains": len(report["domains"]),
                          "total_seconds": report["totalSeconds"]}))
     return _resp(200, {"status": "sent"})
+
+
+def _forget(body):
+    """Delete this install's subscription, at the install's own request.
+
+    Called by the extension when the user clears or replaces the address in
+    Settings. Before this existed, only the emailed unsubscribe link removed a
+    row, so "clear the address" stopped reports while leaving the address, its
+    client secret and its unsubscribe token stored indefinitely.
+
+    Authenticated by the client secret, like every call after subscribe. The
+    answer is identical whatever happened, so it cannot be used to learn
+    whether an address is subscribed.
+    """
+    email = _normalise_email(body.get("email"))
+    client_id = body.get("clientId")
+    if not email:
+        return _resp(400, {"error": "email is required"})
+    row = _get_row(email)
+    if row:
+        verified = (row.get("verified") or {}).get("BOOL", False)
+        pending_for = (row.get("pendingClientId") or {}).get("S", "")
+        if _secret_matches(row, client_id) or (not verified and _same_secret(pending_for, client_id)):
+            # The owner, or the install that asked for a not-yet-confirmed row.
+            _ddb.delete_item(TableName=TABLE, Key={"email": {"S": email}})
+            log.info(json.dumps({"event": "forgotten"}))
+        elif verified and _same_secret(pending_for, client_id):
+            # An install that only asked to take over someone's confirmed
+            # address withdraws the request; the owner's row is untouched.
+            _ddb.update_item(
+                TableName=TABLE,
+                Key={"email": {"S": email}},
+                UpdateExpression="REMOVE confirmToken, confirmExpires, pendingClientId",
+            )
+            log.info(json.dumps({"event": "takeover_withdrawn"}))
+    return _resp(200, {"status": "forgotten"})
 
 
 def _unsubscribe(params):
@@ -1116,6 +1188,8 @@ def lambda_handler(event, context):
             return _status(body)
         if method == "POST" and route == "/send":
             return _send(body)
+        if method == "POST" and route == "/forget":
+            return _forget(body)
         if method == "GET" and route == "/confirm":
             return _confirm(params)
         if method == "GET" and route == "/unsubscribe":

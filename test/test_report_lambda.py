@@ -70,11 +70,20 @@ class FakeDDB:
             row[bucket_field] = vals[":bucket"]
             row[field] = {"N": str(current + 1 if same_day else 1)}
             return {}
+        if UpdateExpression == "SET #c = #c - :one":
+            field, bucket_field = names["#c"], names["#b"]
+            current = int(row.get(field, {}).get("N", "0"))
+            if row.get(bucket_field, {}).get("S") != vals[":bucket"]["S"] or current <= 0:
+                raise FakeConditionalCheckFailed()
+            row[field] = {"N": str(current - 1)}
+            return {}
         if ConditionExpression and "#b <> :bucket" in ConditionExpression:
             raise FakeConditionalCheckFailed()
         for frag, key in (("verified = :true", "verified"),):
             if frag in (UpdateExpression or ""):
                 row[key] = {"BOOL": True}
+        if "#ttl = :ttl" in (UpdateExpression or "") and "confirmToken = :t" not in UpdateExpression:
+            row["ttl"] = vals[":ttl"]
         if "confirmToken = :t" in (UpdateExpression or ""):
             row["confirmToken"] = vals[":t"]
             row["confirmExpires"] = vals[":exp"]
@@ -414,18 +423,22 @@ check_true("pressing the button confirms",
            FAKE_DDB.rows["scan@example.com"]["verified"]["BOOL"] is True)
 
 print("\n--- re-subscribing must not put an expiry on a confirmed address ---")
-check_true("a confirmed row has no ttl", "ttl" not in FAKE_DDB.rows["scan@example.com"])
+IDLE = rpt.VERIFIED_IDLE_TTL_SECONDS
+confirmed_ttl = int(FAKE_DDB.rows["scan@example.com"]["ttl"]["N"])
+check_true("a confirmed row expires only after the idle period",
+           confirmed_ttl >= int(time.time()) + IDLE - 60)
 FAKE_SES.sent.clear()
 code, out = call("POST", "/report/subscribe", {"email": "scan@example.com", "clientId": "s" * 32})
 check("the owning install is told it is already verified", out.get("status"), "verified")
 check("and no email is sent", len(FAKE_SES.sent), 0)
-check_true("and no ttl appears", "ttl" not in FAKE_DDB.rows["scan@example.com"])
+check("and the ttl is unchanged", int(FAKE_DDB.rows["scan@example.com"]["ttl"]["N"]), confirmed_ttl)
 check_true("and no pending token is minted", "confirmToken" not in FAKE_DDB.rows["scan@example.com"])
 # A different install asking for the same address: allowed to ASK, but the
 # confirmed row must not start expiring, and the owner keeps working.
 code, out = call("POST", "/report/subscribe", {"email": "scan@example.com", "clientId": "z" * 32})
 check("a stranger gets the ordinary pending answer", (code, out.get("status")), (202, "pending"))
-check_true("the confirmed row still has no ttl", "ttl" not in FAKE_DDB.rows["scan@example.com"])
+check("a stranger cannot move the confirmed row's ttl",
+      int(FAKE_DDB.rows["scan@example.com"]["ttl"]["N"]), confirmed_ttl)
 check_true("the takeover email says what it is",
            "different browser" in FAKE_SES.sent[-1]["Content"]["Simple"]["Body"]["Text"]["Data"])
 code, out = call("POST", "/report/status", {"email": "scan@example.com", "clientId": "s" * 32})
@@ -520,6 +533,8 @@ for i in range(5):
     code, out = call("POST", "/report/subscribe", {"email": f"flood{i}@example.com", "clientId": "f" * 32})
 check("only the capped number are mailed", len(FAKE_SES.sent), 2)
 check("and the caller cannot tell", (code, out.get("status")), (202, "pending"))
+check("a refused address keeps its own daily allowance",
+      FAKE_DDB.rows["flood4@example.com"].get("verifySent", {}).get("N"), "0")
 rpt.MAX_VERIFY_EMAILS_GLOBAL_PER_DAY = 300
 FAKE_DDB.rows.pop(rpt.GLOBAL_COUNTER_KEY, None)
 
@@ -551,6 +566,25 @@ check("malformed JSON is a 400", rpt.lambda_handler(
      "headers": {"Content-Type": "application/json"}, "body": "{not json"}, ctx())["statusCode"], 400)
 
 print()
+
+print("\n--- clearing the address in the extension deletes the row ---")
+call("POST", "/report/subscribe", {"email": "forget@example.com", "clientId": "f" * 32})
+ftok = FAKE_DDB.rows["forget@example.com"]["confirmToken"]["S"]
+call("GET", "/report/confirm", query={"token": ftok, "confirm": "1"})
+code, out = call("POST", "/report/forget", {"email": "forget@example.com", "clientId": "x" * 32})
+check("a wrong secret gets the same answer", (code, out.get("status")), (200, "forgotten"))
+check_true("and deletes nothing", "forget@example.com" in FAKE_DDB.rows)
+call("POST", "/report/subscribe", {"email": "forget@example.com", "clientId": "y" * 32})
+call("POST", "/report/forget", {"email": "forget@example.com", "clientId": "y" * 32})
+check_true("a takeover request can be withdrawn without touching the owner",
+           FAKE_DDB.rows["forget@example.com"]["verified"]["BOOL"] is True
+           and "pendingClientId" not in FAKE_DDB.rows["forget@example.com"])
+code, out = call("POST", "/report/forget", {"email": "forget@example.com", "clientId": "f" * 32})
+check("the owner's forget succeeds", (code, out.get("status")), (200, "forgotten"))
+check_true("and the row is gone", "forget@example.com" not in FAKE_DDB.rows)
+code, out = call("POST", "/report/forget", {"email": "nobody@example.com", "clientId": "f" * 32})
+check("an unknown address gets the same answer", (code, out.get("status")), (200, "forgotten"))
+
 if FAILURES:
     print(f"{len(FAILURES)} FAILURE(S)")
     for f in FAILURES:
