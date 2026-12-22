@@ -35,6 +35,9 @@ function harness() {
   };
 
   let tab = { id: 1, url: 'https://google.com/', title: 'Google', active: true };
+  // While set, the NEXT categorization waits on it — the stand-in for one slow
+  // network call, which is what lets two tab switches overlap.
+  let gate = null;
 
   const ctx = createContext({
     console, JSON, Object, Array, String, Number, Boolean, Math, RegExp, Promise, Error, URL, Set, Map,
@@ -52,7 +55,10 @@ function harness() {
     // Minimal stand-ins for the modules background.js importScripts().
     Logger: { init: async () => {}, info() {}, warn() {}, error() {}, debug() {} },
     isSafeHostKey: (h) => typeof h === 'string' && h.length > 0 && !['__proto__', 'constructor', 'prototype'].includes(h),
-    categorizeUrlEnhanced: async () => ({ name: 'Technology', icon: '💻', color: '#2ECC71' }),
+    categorizeUrlEnhanced: async () => {
+      if (gate) { const g = gate; gate = null; await g; }
+      return { name: 'Technology', icon: '💻', color: '#2ECC71' };
+    },
     getCFConfig: () => ({ url: 'https://example.invalid/categorize' }),
     chrome: {
       runtime: { id: 'test', lastError: null, onMessage: { addListener: on('msg') }, onInstalled: { addListener: on('installed') }, onStartup: { addListener: on('startup') }, setUninstallURL() {}, OnInstalledReason: { INSTALL: 'install' } },
@@ -89,11 +95,21 @@ function harness() {
     navigate: async (url) => { tab = { ...tab, url }; await fire('updated', tab.id, { status: 'complete' }, tab); },
     idle: (state) => fire('idle', state),
     blur: () => fire('focus', -1),
+    // What the content script sends on in-page input. The handler does its work
+    // in a .then(), so wait a turn of the event loop for it to land.
+    userActive: async (tabId = tab.id) => {
+      await fire('msg', { type: 'USER_ACTIVE' }, { id: 'test', tab: { id: tabId } }, () => {});
+      await new Promise((r) => setImmediate(r));
+    },
+    activate: (next) => { tab = { ...tab, ...next }; return fire('activated', { tabId: tab.id }); },
+    holdNextCategorization: () => { let release; gate = new Promise((r) => { release = r; }); return release; },
+    tracked: () => session.sv_session?.currentUrl ?? null,
     tick: () => fire('alarm', { name: 'tick' }),
     seconds: (host) => {
-      const key = Object.keys(store).find(k => /^data_\d{4}_\d{2}_\d{2}$/.test(k));
-      const d = key && store[key].domains[host];
-      return d ? d.seconds : 0;
+      // Summed over every stored day, so a scenario may run past midnight.
+      return Object.keys(store)
+        .filter(k => /^data_\d{4}_\d{2}_\d{2}$/.test(k))
+        .reduce((sum, k) => sum + (store[k].domains[host]?.seconds || 0), 0);
     },
   };
   return api;
@@ -175,6 +191,72 @@ function harness() {
   await h.navigate('https://google.com/');
   for (let i = 0; i < 5; i++) { h.advance(60); await h.idle('active'); await h.tick(); }
   check('no seconds lost to active events', h.seconds('google.com'), 300);
+}
+
+// ── 7a. A locked screen stays stopped whatever the page reports. ────────────
+// A self-scrolling page (live blog, chat, ticker) used to send USER_ACTIVE from
+// behind the lock screen. That restarted the clock, and Chrome sends no further
+// idle event until unlock, so the page was credited the whole night.
+{
+  console.log('\n--- locked screen, then USER_ACTIVE from the foreground tab ---');
+  const h = harness();
+  await h.navigate('https://google.com/');
+  h.advance(120); await h.idle('locked');
+  await h.userActive();
+  for (let i = 0; i < 120; i++) { h.advance(60); await h.tick(); }   // 2h locked
+  check('a locked screen accrues nothing', h.seconds('google.com'), 120);
+  await h.idle('active');                                            // unlock
+  h.advance(60); await h.tick();
+  check('tracking resumes on unlock', h.seconds('google.com'), 180);
+}
+
+// ── 7b. In-page activity restarts the unattended clock; it never disarms it.
+// USER_ACTIVE used to clear the clock while the system was still idle. No idle
+// event comes after that, so the walked-away cap was off for good and an
+// abandoned machine accrued without limit.
+{
+  console.log('\n--- idle, one in-page input, then the user walks away ---');
+  const h = harness();
+  await h.navigate('https://google.com/');
+  h.advance(180); await h.idle('idle');
+  h.advance(60); await h.tick();
+  await h.userActive();                                              // clock restarts here
+  for (let i = 0; i < 120; i++) { h.advance(60); await h.tick(); }  // 2h away
+  check('capped 10 min after the last input', h.seconds('google.com'), 180 + 60 + 600);
+}
+
+// ── 7c. Real input after the cap closed the session resumes it, re-armed. ───
+{
+  console.log('\n--- cap closes the session, in-page input reopens it ---');
+  const h = harness();
+  await h.navigate('https://google.com/');
+  h.advance(180); await h.idle('idle');
+  for (let i = 0; i < 20; i++) { h.advance(60); await h.tick(); }  // closed at the cap
+  await h.userActive();                                             // back, system still idle
+  for (let i = 0; i < 120; i++) { h.advance(60); await h.tick(); }
+  check('resumes, then capped again', h.seconds('google.com'), 180 + 600 + 600);
+}
+
+// ── 7d. Fast tab switching: the latest switch wins. ─────────────────────────
+// Each switch awaits a flush (and categorization) before recording its tab, so
+// A→B→C in quick succession could let B finish last and be tracked while C was
+// the tab on screen.
+{
+  console.log('\n--- A→B→C while the first flush is still categorizing ---');
+  const h = harness();
+  await h.navigate('https://a.example/');
+  h.advance(10);
+  const release = h.holdNextCategorization();
+  const toB = h.activate({ id: 2, url: 'https://b.example/', title: 'B' });
+  await new Promise((r) => setImmediate(r));                        // B is now waiting
+  h.advance(2);
+  await h.activate({ id: 3, url: 'https://c.example/', title: 'C' });
+  release(); await toB;
+  check('tracks the tab on screen', h.tracked(), 'https://c.example/');
+  h.advance(60); await h.tick();
+  check('A keeps its 12s', h.seconds('a.example'), 12);
+  check('B, never settled on, gets nothing', h.seconds('b.example'), 0);
+  check('C gets the minute', h.seconds('c.example'), 60);
 }
 
 // ── 8. shouldTrack is an allowlist: only http/https is browsing. ───────────

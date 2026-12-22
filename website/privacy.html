@@ -54,7 +54,7 @@
     <li><strong>Active time</strong> — seconds spent actively browsing each domain per day.</li>
     <li><strong>Page titles</strong> — the title of the active tab, used solely to improve AI categorization accuracy.</li>
     <li><strong>Website category</strong> — a classification label (e.g. Technology, Social Media) assigned to each domain.</li>
-    <li><strong>User activity signals</strong> — mouse movement, keyboard, and scroll events are detected by a content script to distinguish active browsing from idle time. Raw event content is never recorded; only the presence of activity within a 10-second window is noted.</li>
+    <li><strong>User activity signals</strong> — mouse movement, keyboard, mouse-wheel, and touch events are detected by a content script to distinguish active browsing from idle time. Raw event content is never recorded; only the presence of activity within a 10-second window is noted.</li>
   </ul>
   <p>Browser-internal pages (e.g. <code>chrome://</code>, <code>chrome-extension://</code>, <code>about:</code>) are <strong>not</strong> tracked.</p>
   <p>SecureView does <strong>not</strong> collect passwords, form input, page content, search queries, cookies, or any personally identifiable information beyond what is listed above.</p>

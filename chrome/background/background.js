@@ -23,6 +23,19 @@ let isUserIdle = false;
 // When the system went idle while the window still had focus — the "probably
 // reading" window. null whenever input is recent or the user is known away.
 let unattendedSince = null;
+// The last state chrome.idle reported: "active", "idle" or "locked". Kept
+// separately from isUserIdle because the two disagree on purpose — a focused
+// window that goes idle keeps counting (isUserIdle stays false) while the
+// system is still idle. USER_ACTIVE needs the system's view: Chrome sends no
+// further idle event until real input arrives, so anything the content script
+// reports in between must not undo what the last idle event established.
+let systemIdleState = "active";
+// Bumped by every switchTo. Each one awaits a flush before it records the new
+// tab, so two that overlap (fast tab switching) can finish in either order; the
+// one whose number is no longer current was superseded and must not write its
+// tab over the newer one. endSession reads it to notice the same thing.
+let _switchSeq = 0;
+let _switchesInFlight = 0;
 let stateLoaded = false;
 
 const SESSION_KEY = "sv_session";
@@ -169,6 +182,7 @@ async function loadState() {
         isWindowFocused = s.isWindowFocused ?? true;
         isUserIdle = s.isUserIdle ?? false;
         unattendedSince = s.unattendedSince ?? null;
+        systemIdleState = s.systemIdleState ?? "active";
       }
       stateLoaded = true;
       Logger.debug(LOG, "State loaded", { currentUrl, isWindowFocused, isUserIdle });
@@ -179,7 +193,7 @@ async function loadState() {
 
 function persistState() {
   chrome.storage.session.set({
-    [SESSION_KEY]: { currentUrl, activeTabId, currentTabTitle, sessionStart, isWindowFocused, isUserIdle, unattendedSince }
+    [SESSION_KEY]: { currentUrl, activeTabId, currentTabTitle, sessionStart, isWindowFocused, isUserIdle, unattendedSince, systemIdleState }
   });
 }
 
@@ -373,10 +387,18 @@ async function flushTime(url, until = Date.now()) {
 // ─── Session management ───────────────────────────────────────────────────────
 
 async function endSession() {
+  // Closing the tracked tab also activates another, and that switch flushes
+  // the closed tab itself. Ending here as well would wipe the tab it is about
+  // to set up.
+  if (_switchesInFlight > 0) return;
+  const seq = _switchSeq;
   if (currentUrl && sessionStart) {
     Logger.info(LOG, `Session ended: ${currentUrl}`);
     await flushTime(currentUrl);
   }
+  // A switch that started while the flush was in flight is newer than this
+  // end, and has already set up the tab the user is now on.
+  if (seq !== _switchSeq) return;
   currentUrl = null;
   activeTabId = null;
   currentTabTitle = null;
@@ -421,10 +443,32 @@ function triggerEagerCategorization(url, title) {
   })();
 }
 
-async function switchTo(url, tabId, title, { categorize = true } = {}) {
+async function switchTo(url, tabId, title, opts = {}) {
+  _switchesInFlight++;
+  try {
+    return await _switchTo(url, tabId, title, opts);
+  } finally {
+    _switchesInFlight--;
+  }
+}
+
+async function _switchTo(url, tabId, title, { categorize = true } = {}) {
+  const seq = ++_switchSeq;
+  // One instant ends the old page and starts the new one. Reading the clock
+  // again after the flush left the time the flush spent awaiting
+  // categorization and storage credited to neither page.
+  const switchedAt = Date.now();
+
   // Flush time on the previous URL before switching
   if (currentUrl && sessionStart) {
-    await flushTime(currentUrl);
+    await flushTime(currentUrl, switchedAt);
+  }
+
+  // Superseded while the flush was in flight: a newer switch owns the
+  // state now. Carrying on would track this tab while another one is showing.
+  if (seq !== _switchSeq) {
+    Logger.debug(LOG, `Stale switch to tab ${tabId} dropped`);
+    return;
   }
 
   if (!shouldTrack(url) || isExcluded(url)) {
@@ -442,7 +486,7 @@ async function switchTo(url, tabId, title, { categorize = true } = {}) {
   currentUrl = url;
   activeTabId = tabId;
   currentTabTitle = title || null;
-  sessionStart = isUserIdle || !isWindowFocused ? null : Date.now();
+  sessionStart = isUserIdle || !isWindowFocused ? null : switchedAt;
   // A new page is attended by definition — navigating to it was input.
   unattendedSince = null;
   persistState();
@@ -590,6 +634,7 @@ chrome.idle.setDetectionInterval(IDLE_THRESHOLD_SECONDS);
 chrome.idle.onStateChanged.addListener(async (state) => {
   await ready();
   Logger.info(LOG, `Idle state: ${state}`);
+  systemIdleState = state;
 
   // A locked screen is unambiguous: nobody is reading it. Stop at once.
   if (state === "locked") {
@@ -857,21 +902,32 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         Logger.debug(LOG, `USER_ACTIVE ignored from non-active tab ${senderTabId}`);
         return;
       }
-      Logger.debug(LOG, "USER_ACTIVE received from content script");
-      // In-page activity (including scrolling, which chrome.idle does not
-      // always see as system input) means the page is being attended, so the
-      // unattended clock restarts from zero rather than running down.
-      if (unattendedSince !== null) {
-        unattendedSince = null;
-        persistState();
+      // Nobody is using a locked machine, whatever a page reports. Chrome
+      // sends no further idle event until the screen is unlocked, so a
+      // message accepted here used to restart the clock and let it run all
+      // night.
+      if (systemIdleState === "locked") {
+        Logger.debug(LOG, "USER_ACTIVE ignored while the screen is locked");
+        return;
       }
+      Logger.debug(LOG, "USER_ACTIVE received from content script");
       if (isUserIdle) {
         isUserIdle = false;
         if (currentUrl && isWindowFocused) {
           sessionStart = Date.now();
-          persistState();
         }
       }
+      // In-page input that chrome.idle did not count as system input means
+      // the page is being attended, so the unattended clock starts again from
+      // zero. It is RESTARTED, not cleared: the system is still idle, so no
+      // idle event will come to start it again, and clearing it used to
+      // switch off the walked-away cap for the rest of the session.
+      if (systemIdleState === "idle" && currentUrl && isWindowFocused && sessionStart) {
+        unattendedSince = Date.now();
+      } else {
+        unattendedSince = null;
+      }
+      persistState();
     });
   } else if (message.type === "PAGE_READY") {
     // Trust the URL Chrome attached to sender.tab, NOT the one the content
