@@ -57,7 +57,7 @@
 
   function reportActivity(event) {
     // Only input the browser vouches for. A page can dispatch its own
-    // mousemove/scroll events, and without this could keep itself counted as
+    // mousemove/keydown events, and without this could keep itself counted as
     // "attended" for as long as it stayed in the foreground.
     if (event && event.isTrusted === false) return;
     if (activityTimeout) return; // Already scheduled
@@ -68,8 +68,14 @@
     }, ACTIVITY_DEBOUNCE_MS);
   }
 
-  // Events that indicate user is actively using the page
-  const ACTIVITY_EVENTS = ["mousemove", "keydown", "click", "scroll", "touchstart", "wheel"];
+  // Events that indicate user is actively using the page.
+  //
+  // Only events a person has to cause. `scroll` used to be here, but the browser
+  // marks a scroll as trusted even when the page's own script did the scrolling,
+  // so a live blog, chat or ticker kept reporting activity with nobody at the
+  // keyboard — enough to restart tracking behind a locked screen. Real scrolling
+  // still arrives as wheel, touch, key or pointer input.
+  const ACTIVITY_EVENTS = ["mousemove", "pointerdown", "keydown", "click", "touchstart", "wheel"];
   ACTIVITY_EVENTS.forEach((event) => {
     document.addEventListener(event, reportActivity, { passive: true });
   });
